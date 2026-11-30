@@ -1,0 +1,224 @@
+// Starts server.ts on a free port and talks to it the way a node's ethstats reporter does (/api)
+// and the way the dashboard does (/primus). Checks what the dashboard feed and outside monitoring
+// rely on: a reporter with a shared secret is listed with its block and peers, one without is
+// refused, and a forged height far ahead of the others is dropped.
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import net from 'node:net';
+import { after, before, test } from 'node:test';
+
+const SECRETS = ['first-secret', 'second-secret'];
+const HEIGHT = 3_436_000;
+
+interface FeedNode {
+  id: string;
+  block: number;
+  peers: number;
+}
+
+interface Message {
+  emit?: [string, ...unknown[]];
+  action?: string;
+  data?: { nodes?: FeedNode[] };
+}
+
+let server: ChildProcess;
+let base = '';
+let output = '';
+
+async function freePort(): Promise<number> {
+  const probe = net.createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const { port } = probe.address() as net.AddressInfo;
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+/** A WebSocket whose JSON messages can be awaited. */
+function connect(path: string) {
+  const ws = new WebSocket(`${base}${path}`);
+  const received: Message[] = [];
+  let closed = false;
+  let wake = (): void => {};
+  ws.addEventListener('message', (event) => {
+    try {
+      received.push(JSON.parse(String(event.data)) as Message);
+    } catch {
+      return; // not JSON
+    }
+    wake();
+  });
+  ws.addEventListener('close', () => {
+    closed = true;
+    wake();
+  });
+  const opened = new Promise<void>((resolve, reject) => {
+    ws.addEventListener('open', () => resolve(), { once: true });
+    ws.addEventListener('error', () => reject(new Error(`cannot connect to ${path}`)), {
+      once: true,
+    });
+  });
+  return {
+    opened,
+    isClosed: () => closed,
+    send: (event: string, data: unknown) => ws.send(JSON.stringify({ emit: [event, data] })),
+    close: () => ws.close(),
+    /** The first received message that matches, waiting up to `ms` for it. */
+    async next(match: (message: Message) => boolean, ms = 10_000): Promise<Message> {
+      const deadline = Date.now() + ms;
+      for (;;) {
+        const found = received.find(match);
+        if (found) return found;
+        if (closed) throw new Error(`${path} closed before the expected message`);
+        if (Date.now() > deadline) throw new Error(`no expected message on ${path}`);
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+          setTimeout(resolve, 100);
+        });
+      }
+    },
+    /** Resolves once the server has closed the socket. */
+    async closedWithin(ms: number): Promise<boolean> {
+      const deadline = Date.now() + ms;
+      while (!closed && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+      return closed;
+    },
+  };
+}
+
+/** The node list a dashboard gets right after it connects. */
+async function feed(): Promise<FeedNode[]> {
+  const dashboard = connect('/primus');
+  await dashboard.opened;
+  const init = await dashboard.next((message) => message.action === 'init');
+  dashboard.close();
+  return init.data?.nodes ?? [];
+}
+
+/** Polls the feed until `check` holds for the node, or fails after `ms`. */
+async function waitForNode(
+  id: string,
+  check: (node: FeedNode) => boolean,
+  ms = 10_000
+): Promise<FeedNode> {
+  const deadline = Date.now() + ms;
+  let last: FeedNode | undefined;
+  while (Date.now() < deadline) {
+    last = (await feed()).find((node) => node.id === id);
+    if (last && check(last)) return last;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.fail(`node ${id} not as expected in the feed: ${JSON.stringify(last)}`);
+}
+
+async function reporter(id: string, secret: string) {
+  const socket = connect('/api');
+  await socket.opened;
+  socket.send('hello', {
+    id,
+    secret,
+    info: {
+      name: id,
+      node: 'Gvbc/v1.9.40-stable/linux-amd64/go1.26.4',
+      port: 30303,
+      net: '329',
+      protocol: 'eth/68',
+      api: 'No',
+      os: 'linux',
+      os_v: 'amd64',
+      client: '0.1.1',
+      canUpdateHistory: true,
+    },
+  });
+  return socket;
+}
+
+function block(number: number) {
+  return {
+    number,
+    hash: `0x${number.toString(16).padStart(64, '0')}`,
+    parentHash: `0x${(number - 1).toString(16).padStart(64, '0')}`,
+    timestamp: Math.floor(Date.now() / 1000),
+    miner: `0x${'11'.repeat(20)}`,
+    gasUsed: 0,
+    gasLimit: 8_000_000,
+    difficulty: '1000',
+    totalDifficulty: String(number * 1000),
+    transactions: [],
+    uncles: [],
+  };
+}
+
+before(async () => {
+  const port = await freePort();
+  base = `ws://127.0.0.1:${port}`;
+  server = spawn(process.execPath, ['--import', 'tsx', 'server.ts'], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      WS_SECRET: SECRETS.join('|'),
+      NODE_ENV: 'production',
+      ACCESS_CONTROL_FILE: '/nonexistent/access-control.json',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  server.stdout?.on('data', (chunk) => (output += chunk));
+  server.stderr?.on('data', (chunk) => (output += chunk));
+  const deadline = Date.now() + 30_000;
+  while (!output.includes('Server listening on')) {
+    if (server.exitCode !== null) assert.fail(`server.ts exited:\n${output}`);
+    if (Date.now() > deadline) assert.fail(`server.ts did not start:\n${output}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+});
+
+after(async () => {
+  server.kill('SIGTERM');
+  if (server.exitCode === null) await once(server, 'exit');
+});
+
+test('a reporter with the shared secret is listed with its block and peers', async () => {
+  const node = await reporter('test-node-1', SECRETS[0]);
+  await node.next((message) => message.emit?.[0] === 'ready');
+  node.send('block', { id: 'test-node-1', block: block(HEIGHT) });
+  node.send('stats', {
+    id: 'test-node-1',
+    stats: { active: true, syncing: false, mining: false, hashrate: 0, peers: 7, gasPrice: 0 },
+  });
+  const listed = await waitForNode('test-node-1', (n) => n.block === HEIGHT && n.peers === 7);
+  assert.equal(listed.block, HEIGHT);
+  node.close();
+});
+
+test('every secret in the WS_SECRET list is accepted', async () => {
+  const node = await reporter('test-node-2', SECRETS[1]);
+  await node.next((message) => message.emit?.[0] === 'ready');
+  node.send('block', { id: 'test-node-2', block: block(HEIGHT) });
+  await waitForNode('test-node-2', (n) => n.block === HEIGHT);
+  node.close();
+});
+
+test('a reporter with a wrong secret is disconnected and never listed', async () => {
+  const intruder = await reporter('intruder', 'not-the-secret');
+  assert.equal(await intruder.closedWithin(5_000), true, 'the server keeps the socket open');
+  assert.equal(
+    (await feed()).some((node) => node.id === 'intruder'),
+    false
+  );
+  assert.match(output, /API CON Closed - wrong auth/);
+  assert.doesNotMatch(output, /not-the-secret/, 'the secret it sent must not be logged');
+});
+
+test('a height far ahead of every other node is dropped, the next real block is kept', async () => {
+  const node = await reporter('test-node-3', SECRETS[0]);
+  await node.next((message) => message.emit?.[0] === 'ready');
+  node.send('block', { id: 'test-node-3', block: block(HEIGHT) });
+  await waitForNode('test-node-3', (n) => n.block === HEIGHT);
+  node.send('block', { id: 'test-node-3', block: block(999_999_998) });
+  node.send('block', { id: 'test-node-3', block: block(HEIGHT + 1) });
+  const listed = await waitForNode('test-node-3', (n) => n.block === HEIGHT + 1);
+  assert.equal(listed.block, HEIGHT + 1);
+  assert.match(output, /Rejected implausible block from test-node-3 : 999999998/);
+  node.close();
+});

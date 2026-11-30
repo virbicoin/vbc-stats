@@ -38,6 +38,7 @@
     "build": "vite build",
     "start": "NODE_ENV=production tsx --env-file-if-exists=.env server.ts",
     "check": "npm run lint && npm run format:check && tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc --noEmit",

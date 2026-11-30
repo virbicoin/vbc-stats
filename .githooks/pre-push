@@ -4,7 +4,7 @@
 #
 # To bypass in an emergency (not recommended): git push --no-verify
 
-echo "▶ Running 'npm run check' before push (lint + format + typecheck)..."
+echo "▶ Running 'npm run check' and 'npm test' before push (lint + format + typecheck + tests)..."
 
 if ! npm run check; then
   echo ""
@@ -15,4 +15,11 @@ if ! npm run check; then
   exit 1
 fi
 
-echo "✔ Checks passed. Proceeding with push."
+if ! npm test; then
+  echo ""
+  echo "✖ 'npm test' failed. Push aborted."
+  echo "  To bypass (discouraged): git push --no-verify"
+  exit 1
+fi
+
+echo "✔ Checks and tests passed. Proceeding with push."

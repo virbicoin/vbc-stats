@@ -49,6 +49,8 @@ vbc-stats/
 │   └── utils/
 │       └── config.ts           # サーバー設定（banned/reserved）
 ├── server.ts                   # 統合サーバー（Express + Vite/static + Primus）
+├── test/
+│   └── server.test.ts          # server.ts を起動して /api と /primus で確かめる（npm test）
 ├── vite.config.ts              # Vite 設定（client build → dist/、@ エイリアス）
 ├── public/                     # 静的ファイル
 ├── tsconfig.json               # 型チェック設定（src + server.ts + lib、paths: @/* → ./src/*）
@@ -75,11 +77,14 @@ npm run format
 
 # 型チェックのみ
 npm run typecheck
+
+# テスト（server.ts を起動して WebSocket で確かめる）
+npm test
 ```
 
 ### Git フック（pre-push）
 
-`npm install` 時に `prepare` スクリプトが `core.hooksPath` を `.githooks` に設定します。`git push` の前に [.githooks/pre-push](.githooks/pre-push) が自動で `npm run check` を実行し、失敗すると push が中止されます（CI と同一のチェック）。
+`npm install` 時に `prepare` スクリプトが `core.hooksPath` を `.githooks` に設定します。`git push` の前に [.githooks/pre-push](.githooks/pre-push) が自動で `npm run check` と `npm test` を実行し、失敗すると push が中止されます（CI と同一のチェック）。
 
 ```bash
 # 失敗時の自動修正
@@ -251,11 +256,14 @@ export default function ComponentName(): React.ReactNode {
 
 ## テスト
 
-現在、自動テストは未実装。手動テスト手順：
+`npm test`（`node --import tsx --test test/*.test.ts`）。CI と pre-push フックでも `npm run check` の後に走る。
 
-1. `npm run dev`でサーバー起動
-2. ブラウザで`http://localhost:5000`にアクセス
-3. ノードが接続され、リアルタイムデータが表示されることを確認
+- `test/server.test.ts`: 空いているポートで本物の `server.ts` を起動し（`NODE_ENV=production`、`.env` は読まない）、
+  ノードのレポーター（`/api`）とダッシュボード（`/primus`）として WebSocket でつなぐ。共有シークレットを持つ
+  レポーターがブロックとピア数つきで `init` に載ること、`WS_SECRET` の `a|b` のどちらでも通ること、違う
+  シークレットは切断されて載らず、送ってきたシークレットがログに出ないこと、ずっと先の偽の高さ（999,999,998）は
+  捨てて次の本物のブロックは受け付けることを確かめる。外部の監視もこの `init` で各ノードを見ている
+- 画面の確認は手動: `npm run dev` で起動し、`http://localhost:5000` でノードとリアルタイムのデータが出ることを見る
 
 ## 重要な注意点
 
