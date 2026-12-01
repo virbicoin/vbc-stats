@@ -222,3 +222,43 @@ test('a height far ahead of every other node is dropped, the next real block is 
   assert.match(output, /Rejected implausible block from test-node-3 : 999999998/);
   node.close();
 });
+
+test('the charts follow the blocks the reporters send, with their propagation', async () => {
+  const first = await reporter('test-node-4', SECRETS[0]);
+  const second = await reporter('test-node-5', SECRETS[0]);
+  await first.next((message) => message.emit?.[0] === 'ready');
+  await second.next((message) => message.emit?.[0] === 'ready');
+  const dashboard = connect('/primus');
+  await dashboard.opened;
+
+  const time = Math.floor(Date.now() / 1000);
+  const parent = {
+    ...block(HEIGHT + 2),
+    timestamp: time,
+    gasUsed: 42_000,
+    transactions: [{ hash: `0x${'aa'.repeat(32)}` }, { hash: `0x${'bb'.repeat(32)}` }],
+  };
+  const child = { ...block(HEIGHT + 3), timestamp: time + 13, uncles: [`0x${'cc'.repeat(32)}`] };
+  first.send('block', { id: 'test-node-4', block: parent });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  second.send('block', { id: 'test-node-5', block: parent });
+  first.send('block', { id: 'test-node-4', block: child });
+
+  const charts = (await dashboard.next(
+    (message) =>
+      message.action === 'charts' &&
+      ((message.data as { height?: number[] })?.height ?? []).includes(HEIGHT + 3)
+  )) as { data: Record<string, number[]> };
+  const last = (list: number[]) => list.slice(-2);
+  assert.deepEqual(last(charts.data.height), [HEIGHT + 2, HEIGHT + 3]);
+  assert.deepEqual(last(charts.data.blocktime), [charts.data.blocktime.at(-2), 13]);
+  assert.deepEqual(last(charts.data.transactions), [2, 0]);
+  assert.deepEqual(last(charts.data.uncles), [0, 1]);
+  assert.deepEqual(last(charts.data.gasSpending), [42_000, 0]);
+  // test-node-5 had the parent about 300 ms after test-node-4: the average of 0 and that
+  const [parentPropagation] = last(charts.data.propagation);
+  assert.ok(parentPropagation >= 100 && parentPropagation < 1_000, String(parentPropagation));
+  dashboard.close();
+  first.close();
+  second.close();
+});

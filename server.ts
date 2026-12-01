@@ -519,12 +519,21 @@ setInterval(() => {
 // Charts callback
 Nodes.setChartsCallback((err, charts) => {
   if (!err) {
-    console.log('Broadcasting charts data');
     clientPrimus.forEach((spark: any) => {
       spark.write({ action: 'charts', data: charts });
     });
   }
 });
+
+// A block arrives from every node within a second or so: the charts go out once after them
+let chartsTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleCharts(): void {
+  if (chartsTimer) return;
+  chartsTimer = setTimeout(() => {
+    chartsTimer = null;
+    Nodes.getCharts();
+  }, 1000);
+}
 
 // Handle API connections and events
 //
@@ -865,6 +874,7 @@ apiPrimus.on('connection', (spark: any) => {
 
         if (data.block && data.block.propagation !== undefined && !spark.lastBlockWasDuplicate) {
           addPropagationToHistory(spark.nodeId, data.block.propagation);
+          scheduleCharts();
 
           const avgPropagation = calculateAvgPropagation(spark.nodeId);
           if (info.stats) {

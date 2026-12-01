@@ -9,6 +9,7 @@ import {
   FaUsers,
   FaMoneyBillWave,
 } from 'react-icons/fa';
+import type { ChartHistory } from '@/components/Charts';
 // GeoIP-lite import for server-side IP geolocation
 // Note: This will only work on the server side, so we'll use a different approach for client-side
 
@@ -122,6 +123,8 @@ const getLastBlockTimeColor = (seconds: number): string => {
 function HomePage() {
   const [nodes, setNodes] = useState<Node[]>([]);
   const [stats, setStats] = useState<StatsData>({});
+  // the last blocks the server keeps for the charts (lib/collection.ts chartHistory())
+  const [chartHistory, setChartHistory] = useState<ChartHistory | null>(null);
   const [loadingStats, setLoadingStats] = useState(true);
   const [errorStats, setErrorStats] = useState('');
   const [lastBlockTime, setLastBlockTime] = useState<number | null>(null);
@@ -1208,7 +1211,8 @@ function HomePage() {
               );
             }
           } else if (typedMessage.action === 'charts' && typedMessage.data) {
-            // Handle charts data if needed
+            const history = typedMessage.data as unknown as ChartHistory;
+            if (Array.isArray(history.height)) setChartHistory(history);
           } else if (typedMessage.action === 'client-ping' && typedMessage.data) {
             // Handle server ping - send pong back with the server time
             const currentTime = Date.now();
@@ -1608,7 +1612,7 @@ function HomePage() {
         {/* Charts and Visualizations */}
         <div className="mb-8">
           <Suspense fallback={<SectionLoading label="Loading Chart..." />}>
-            <Charts currentStats={stats} nodes={nodes} />
+            <Charts history={chartHistory} nodes={nodes} />
           </Suspense>
         </div>
 
