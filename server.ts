@@ -414,8 +414,9 @@ function serializeNode(node: NodeData) {
 const BLOCK_LEAD_TOLERANCE = 100;
 
 // How far ahead of the highest height seen so far a reporter may claim to be
-// before its block is dropped at ingestion (~2 weeks of blocks at the 12s
-// target). Wide on purpose: see the ingestion guard in the `block` handler.
+// before its block is dropped at ingestion (about two weeks of blocks: the
+// chain averages about 13 s a block). Wide on purpose: see the ingestion guard
+// in the `block` handler.
 const MAX_BLOCK_LEAD = 100_000;
 
 function getConsensusBlockHeight(allNodes: NodeData[]): number {

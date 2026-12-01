@@ -8,9 +8,10 @@ const FIRST_REDUCTION_BLOCK = 4_200_000;
 const REDUCTION_INTERVAL = 2_100_000;
 const INITIAL_REWARD = 8;
 const MINIMUM_REWARD = 1;
-const DEFAULT_BLOCK_TIME = 12; // seconds (network target)
-// The reduction is months away, so the estimate uses a long average: the dashboard's average
-// covers only recent blocks and runs weeks early or late when the hashrate changes.
+// The chain has no target block time: the difficulty rule settles near 13 s and the average moves
+// with the hashrate and the uncle rate. The reduction is months away, so the estimate uses a long
+// average: the dashboard's average covers only recent blocks and runs weeks early or late when the
+// hashrate changes. Without either no time is shown (until 2026-12 it fell back to 12 s).
 const RPC_URL = (import.meta.env.VITE_RPC_URL ?? 'https://rpc.virbicoin.com').trim();
 const SAMPLE_BLOCKS = 200_000;
 const SAMPLE_REFRESH_MS = 60 * 60 * 1000;
@@ -174,7 +175,7 @@ export default function HalvingCountdown({
     longTermBlockTime ??
     (typeof avgBlockTime === 'number' && !isNaN(avgBlockTime) && avgBlockTime > 0
       ? avgBlockTime
-      : DEFAULT_BLOCK_TIME);
+      : null);
 
   const blocksRemaining = hasBlock && nextBlock !== null ? nextBlock - bestBlock : null;
   const eraStart =
@@ -225,7 +226,7 @@ export default function HalvingCountdown({
           <div className="text-lg font-semibold text-gray-400">
             Final reward era — no further reductions
           </div>
-        ) : blocksRemaining !== null && hasBlock ? (
+        ) : blocksRemaining !== null && hasBlock && blockTime !== null ? (
           <CountdownTimer key={bestBlock} blocksRemaining={blocksRemaining} blockTime={blockTime} />
         ) : (
           <TimerUnits days="--" hours="--" minutes="--" seconds="--" />
@@ -251,6 +252,7 @@ export default function HalvingCountdown({
             <span>
               {blocksRemaining !== null && `${blocksRemaining.toLocaleString()} blocks remaining`}
               {blocksRemaining !== null &&
+                blockTime !== null &&
                 ` · ${blockTime.toFixed(1)} s per block (${
                   longTermBlockTime !== null
                     ? `average of the last ${SAMPLE_BLOCKS.toLocaleString()} blocks`

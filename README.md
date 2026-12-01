@@ -62,7 +62,7 @@ VBC Stats is a modern, real-time blockchain network statistics dashboard for Vir
 | **Chain ID**   | `329`        |
 | **Symbol**     | `VBC`        |
 | **Algorithm**  | Ethash (GPU) |
-| **Block Time** | 12-14 sec    |
+| **Block Time** | ~13 sec avg. |
 | **EVM**        | Compatible   |
 
 ## ✨ Features
