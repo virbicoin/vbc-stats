@@ -1349,7 +1349,7 @@ function HomePage() {
 
     // For new blocks, use stable values to prevent showing '!' during data updates
     const stat = stats[card.id];
-    if (!stat || stat === undefined || stat.value === undefined) {
+    if (!stat || stat.value === undefined || stat.value === null) {
       // Use stable values as fallback to prevent '!' display during block updates
       switch (card.id) {
         case 'bestBlock':

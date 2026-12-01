@@ -262,3 +262,43 @@ test('the charts follow the blocks the reporters send, with their propagation', 
   first.close();
   second.close();
 });
+
+test("the header figures are the chain head's, and only connected nodes count as active", async () => {
+  const node = await reporter('test-node-6', SECRETS[0]);
+  await node.next((message) => message.emit?.[0] === 'ready');
+  node.send('stats', {
+    id: 'test-node-6',
+    stats: { active: true, syncing: false, mining: true, hashrate: 0, peers: 9, gasPrice: 0 },
+  });
+  const head = {
+    ...block(HEIGHT + 4),
+    timestamp: Math.floor(Date.now() / 1000) - 5,
+    difficulty: '2000',
+    gasLimit: 7_654_321,
+    uncles: [`0x${'dd'.repeat(32)}`, `0x${'ee'.repeat(32)}`],
+  };
+  node.send('block', { id: 'test-node-6', block: head });
+
+  type Figures = Record<string, { value: number | null }>;
+  let stats: Figures = {};
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const dashboard = connect('/primus');
+    await dashboard.opened;
+    const init = (await dashboard.next((message) => message.action === 'init')) as {
+      data: { stats: Figures };
+    };
+    dashboard.close();
+    stats = init.data.stats;
+    if (stats.gasLimit?.value === 7_654_321 && stats.activeNodes?.value === 1) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(stats.gasLimit.value, 7_654_321, 'the gas limit of the newest block');
+  assert.equal(stats.difficulty.value, 2000);
+  assert.equal(stats.uncles.value, 2, "the newest block's uncles, not a sum over the nodes");
+  // the reporters of the earlier tests are gone; the one connected now is the only active node
+  assert.equal(stats.activeNodes.value, 1);
+  const since = stats.lastBlock.value ?? -1;
+  assert.ok(since >= 4 && since < 60, `seconds since the newest block: ${since}`);
+  node.close();
+});

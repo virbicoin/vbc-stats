@@ -282,19 +282,13 @@ function calculateAvgPropagation(nodeId: string): number {
   return avg;
 }
 
-// Calculate average block time from block history
-function calculateAvgBlockTime(_nodes: NodeData[]): number {
-  const defaultBlockTime = 12;
-
+// Average block time over the block history; null until two consecutive blocks are known
+function calculateAvgBlockTime(_nodes: NodeData[]): number | null {
   if (blockHistory.length < 2) {
-    return defaultBlockTime;
+    return null;
   }
 
   const recentBlocks = blockHistory.slice(0, Math.min(50, blockHistory.length));
-
-  if (recentBlocks.length < 2) {
-    return defaultBlockTime;
-  }
 
   let totalTimeDiff = 0;
   let validDiffs = 0;
@@ -314,45 +308,19 @@ function calculateAvgBlockTime(_nodes: NodeData[]): number {
   }
 
   if (validDiffs === 0) {
-    return defaultBlockTime;
+    return null;
   }
 
   const avgBlockTime = totalTimeDiff / validDiffs;
   return Math.max(0.5, Math.min(120, Math.round(avgBlockTime * 100) / 100));
 }
 
-// Calculate network difficulty from connected nodes
-function calculateDifficulty(nodes: NodeData[]): number {
-  const defaultDifficulty = 94000000000;
-
-  if (!nodes || nodes.length === 0) return defaultDifficulty;
-
-  const difficulties = nodes
-    .filter((node) => node.stats?.active && node.stats?.block)
-    .map((node) => {
-      let diff: number | string =
-        node.stats!.block!.difficulty ||
-        node.stats!.block!.totalDifficulty ||
-        node.stats!.block!.totalDiff ||
-        0;
-      if (typeof diff === 'string') {
-        diff = parseInt(diff, 10) || 0;
-      }
-      return diff as number;
-    })
-    .filter((diff) => diff > 0);
-
-  if (difficulties.length === 0) return defaultDifficulty;
-
-  return Math.max(...difficulties);
-}
-
-// Calculate average hashrate: difficulty / avgBlockTime
-function calculateAvgHashrate(difficulty: number, avgBlockTime: number): number {
-  if (!difficulty || !avgBlockTime || avgBlockTime <= 0) {
-    return 4300000000;
-  }
-
+// Network hashrate from the head's difficulty and the average block time; null without either
+function calculateAvgHashrate(
+  difficulty: number | null,
+  avgBlockTime: number | null
+): number | null {
+  if (!difficulty || !avgBlockTime || avgBlockTime <= 0) return null;
   return Math.round(difficulty / avgBlockTime);
 }
 
@@ -365,10 +333,8 @@ function calculateAvgHashrate(difficulty: number, avgBlockTime: number): number 
 // bound (1e15 wei = 1,000,000 Gniku) then rejects genuinely corrupt readings.
 const MAX_REASONABLE_GAS_PRICE = 1e15;
 
-function calculateAvgGasPrice(nodes: NodeData[]): number {
-  const defaultGasPrice = 1000000000;
-
-  if (!nodes || nodes.length === 0) return defaultGasPrice;
+function calculateAvgGasPrice(nodes: NodeData[]): number | null {
+  if (!nodes || nodes.length === 0) return null;
 
   const gasPrices = nodes
     .map((node) => {
@@ -378,7 +344,7 @@ function calculateAvgGasPrice(nodes: NodeData[]): number {
     })
     .filter((price) => price > 0 && price <= MAX_REASONABLE_GAS_PRICE);
 
-  if (gasPrices.length === 0) return defaultGasPrice;
+  if (gasPrices.length === 0) return null;
 
   const avgPrice = gasPrices.reduce((sum, price) => sum + price, 0) / gasPrices.length;
   return Math.round(avgPrice);
@@ -469,30 +435,40 @@ function calculateBestBlock(allNodes: NodeData[]): number {
   return plausible.length ? Math.max(...plausible) : 0;
 }
 
-// Helper to calculate and return stats object
+// The header figures of the dashboard. The block figures (difficulty, uncles, gas limit, the
+// seconds since it) are the chain head's, from the blocks the reporters sent
+// (Nodes.chartHistory()); a figure the server does not have yet is null (the page shows "--")
+// rather than a stand-in. Until 2026-12-01 the gas limit was a fixed 8,000,000, the uncles the sum
+// over every node's latest block, every node counted as active, the seconds since the last block
+// a random number, and difficulty, hashrate and gas price had made-up defaults.
 function calculateStats(allNodes: NodeData[]) {
-  const activeNodes = allNodes.filter((node) => node.stats?.active || node.id);
   const bestBlock = calculateBestBlock(allNodes);
   const avgBlockTime = calculateAvgBlockTime(allNodes);
-  const totalDifficulty = calculateDifficulty(allNodes);
-  const totalHashrate = calculateAvgHashrate(totalDifficulty, avgBlockTime);
-  const totalUncles = activeNodes.reduce(
-    (sum, node) => sum + (node.stats?.block?.uncles?.length || 0),
-    0
-  );
-  const avgGasPrice = calculateAvgGasPrice(allNodes);
-  const lastBlock = bestBlock > 0 ? Math.floor(Math.random() * Math.ceil(avgBlockTime)) : 0;
+  const history = Nodes.chartHistory();
+  const newest = history.height.length - 1;
+  const head =
+    newest >= 0
+      ? {
+          difficulty: history.difficulty[newest],
+          uncles: history.uncles[newest],
+          gasLimit: history.gasLimit[newest],
+          timestamp: history.timestamp[newest],
+        }
+      : null;
+  const difficulty = head && head.difficulty > 0 ? head.difficulty : null;
 
   return {
     bestBlock: { value: bestBlock },
-    activeNodes: { value: allNodes.length },
+    activeNodes: { value: allNodes.filter((node) => node.stats?.active === true).length },
     avgBlockTime: { value: avgBlockTime },
-    difficulty: { value: Math.round(totalDifficulty) },
-    avgNetworkHashrate: { value: Math.round(totalHashrate), unit: 'H/s' },
-    uncles: { value: totalUncles },
-    gasPrice: { value: avgGasPrice },
-    gasLimit: { value: 8000000 },
-    lastBlock: { value: lastBlock },
+    difficulty: { value: difficulty },
+    avgNetworkHashrate: { value: calculateAvgHashrate(difficulty, avgBlockTime), unit: 'H/s' },
+    uncles: { value: head ? head.uncles : null },
+    gasPrice: { value: calculateAvgGasPrice(allNodes) },
+    gasLimit: { value: head && head.gasLimit > 0 ? head.gasLimit : null },
+    lastBlock: {
+      value: head ? Math.max(0, Math.round(Date.now() / 1000 - head.timestamp)) : null,
+    },
   };
 }
 
