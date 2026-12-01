@@ -344,6 +344,15 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
   };
 
   // Helper functions for styling classes
+  // The client string the node reports (Gvbc/v1.9.40-stable/linux-amd64/go1.26.4)
+  const getNodeType = (node: Node) =>
+    stableNodeTypes.get(node.id) || node.info?.node || node.type || '--';
+
+  // What the column shows: the client and its version (Gvbc/v1.9.40-stable). The platform and the
+  // compiler that follow are in the tooltip; the whole string wrapped at a hyphen and made its row
+  // taller (Ovbc/v3.3.10-stable/linux-amd64/rustc1.75.0)
+  const getNodeClient = (node: Node) => getNodeType(node).split('/').slice(0, 2).join('/');
+
   const getNodeClass = (node: Node) => {
     // Check direct properties first, then stats if it exists
     const active = node.stats?.active ?? (node.peers !== undefined ? node.peers >= 0 : false);
@@ -735,7 +744,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('name')}
                 </button>
               </th>
-              <th className="w-56 p-2 text-left">
+              <th className="w-40 p-2 text-left">
                 <button
                   onClick={() => handleSort('type')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -901,8 +910,11 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                     </div>
                   </td>
                   <td className="p-2">
-                    <div className="text-xs text-blue-400">
-                      {stableNodeTypes.get(node.id) || node.info?.node || node.type || '--'}
+                    <div
+                      className="text-xs whitespace-nowrap text-blue-400"
+                      title={getNodeType(node)}
+                    >
+                      {getNodeClient(node)}
                     </div>
                   </td>
                   <td className={`p-2 ${getLatencyClass(node)}`}>{formatLatency(node)}</td>
