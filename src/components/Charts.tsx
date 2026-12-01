@@ -77,51 +77,92 @@ interface Point {
   gasSpending: number;
 }
 
-/** A tick as a short number: 13, 2.5, 21K, 15.74G. */
-function shortNumber(value: number): string {
-  for (const [size, unit] of [
-    [1e12, 'T'],
-    [1e9, 'G'],
-    [1e6, 'M'],
-    [1e3, 'K'],
-  ] as const) {
-    if (Math.abs(value) >= size) {
-      const scaled = value / size;
-      return `${Number.isInteger(scaled) ? scaled : scaled.toFixed(scaled < 10 ? 2 : 1)}${unit}`;
-    }
-  }
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+const UNITS = [
+  [1e12, 'T'],
+  [1e9, 'G'],
+  [1e6, 'M'],
+  [1e3, 'K'],
+] as const;
+
+/**
+ * Ticks as short numbers (2, 21K, 15.09G), with as many decimals as the spread of `values` needs
+ * to tell the ticks apart: a difficulty between 15.08G and 15.10G reads 15.085G, 15.090G.
+ * Whole numbers below a thousand (counts) stay whole.
+ */
+function shortNumbers(values: number[]): (value: number) => string {
+  const largest = Math.max(0, ...values.map(Math.abs));
+  const [size, unit] = UNITS.find(([unitSize]) => largest >= unitSize) ?? [1, ''];
+  if (size === 1 && values.every(Number.isInteger)) return (value) => String(Math.round(value));
+  const spread = (Math.max(...values) - Math.min(...values)) / size;
+  const decimals =
+    spread > 0 ? Math.min(4, Math.max(0, Math.ceil(-Math.log10(spread / 4)))) : size > 1 ? 2 : 0;
+  return (value) => `${(value / size).toFixed(decimals)}${unit}`;
 }
 
-/** The charts, in the order of the grid. `fromZero`: the axis starts at 0 (counts and times). */
+/** Milliseconds below a second, seconds above: 140ms, 2.9s. */
+const duration = (ms: number) =>
+  ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10_000 ? 0 : 1)}s` : `${Math.round(ms)}ms`;
+
+/**
+ * The charts, in the order of the grid. `fromZero`: the axis starts at 0 (counts and times).
+ * `format` makes the tick writer from the values the chart shows.
+ */
 const CHARTS: Array<{
   title: string;
   key: keyof Omit<Point, 'index'>;
   kind: 'line' | 'area' | 'bar';
   color: string;
-  unit?: string;
   fromZero: boolean;
+  format: (values: number[]) => (value: number) => string;
 }> = [
   {
     title: 'Block Time',
     key: 'blockTime',
     kind: 'line',
     color: '#3b82f6',
-    unit: 's',
     fromZero: true,
+    format: () => (value) => `${Math.round(value)}s`,
   },
-  { title: 'Difficulty', key: 'difficulty', kind: 'area', color: '#ec4899', fromZero: false },
-  { title: 'Transactions', key: 'transactions', kind: 'area', color: '#10b981', fromZero: true },
+  {
+    title: 'Difficulty',
+    key: 'difficulty',
+    kind: 'area',
+    color: '#ec4899',
+    fromZero: false,
+    format: shortNumbers,
+  },
+  {
+    title: 'Transactions',
+    key: 'transactions',
+    kind: 'area',
+    color: '#10b981',
+    fromZero: true,
+    format: shortNumbers,
+  },
   {
     title: 'Block Propagation',
     key: 'propagation',
     kind: 'line',
     color: '#f59e0b',
-    unit: 'ms',
     fromZero: true,
+    format: () => duration,
   },
-  { title: 'Uncle Count', key: 'uncles', kind: 'bar', color: '#8b5cf6', fromZero: true },
-  { title: 'Gas Spending', key: 'gasSpending', kind: 'area', color: '#f97316', fromZero: true },
+  {
+    title: 'Uncle Count',
+    key: 'uncles',
+    kind: 'bar',
+    color: '#8b5cf6',
+    fromZero: true,
+    format: shortNumbers,
+  },
+  {
+    title: 'Gas Spending',
+    key: 'gasSpending',
+    kind: 'area',
+    color: '#f97316',
+    fromZero: true,
+    format: shortNumbers,
+  },
 ];
 
 function ChartCard({
@@ -137,16 +178,20 @@ function ChartCard({
 }) {
   // counts and times start at 0 and reach at least 1 (a chart of zeros still has an axis);
   // the difficulty axis spans its values
+  const values = data
+    .map((point) => point[chart.key])
+    .filter((value): value is number => typeof value === 'number');
+  const format = chart.format(values.length > 0 ? values : [0]);
   const axis = (
     <YAxis
       stroke="#9ca3af"
       fontSize={10}
       tickLine={false}
       axisLine={false}
-      width={44}
+      width={48}
       domain={chart.fromZero ? [0, (max: number) => Math.max(max, 1)] : ['auto', 'auto']}
       allowDecimals={!chart.fromZero}
-      tickFormatter={(value: number) => `${shortNumber(value)}${chart.unit ?? ''}`}
+      tickFormatter={format}
       tick={{ fontSize: 10 }}
     />
   );
