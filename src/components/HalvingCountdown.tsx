@@ -9,9 +9,11 @@ const REDUCTION_INTERVAL = 2_100_000;
 const INITIAL_REWARD = 8;
 const MINIMUM_REWARD = 1;
 // The chain has no target block time: the difficulty rule settles near 13 s and the average moves
-// with the hashrate and the uncle rate. The reduction is months away, so the estimate uses a long
-// average: the dashboard's average covers only recent blocks and runs weeks early or late when the
-// hashrate changes. Without either no time is shown (until 2026-12 it fell back to 12 s).
+// with the hashrate and the uncle rate. The reduction is months away, so the estimate uses the
+// average of the last 200,000 blocks (about a month), the same as the explorer's and the official
+// site's countdowns: on this chain's history it foretold a block 500,000 ahead best. The
+// dashboard's own average covers only recent blocks and is not used: until it is measured no time
+// is shown (until 2026-12 the countdown fell back to that average, then to 12 s).
 const RPC_URL = (import.meta.env.VITE_RPC_URL ?? 'https://rpc.virbicoin.com').trim();
 const SAMPLE_BLOCKS = 200_000;
 const SAMPLE_REFRESH_MS = 60 * 60 * 1000;
@@ -52,7 +54,7 @@ function useLongTermBlockTime(): number | null {
           (parseInt(latest.timestamp, 16) - parseInt(old.timestamp, 16)) / (head - from);
         if (!cancelled && Number.isFinite(seconds) && seconds > 0) setValue(seconds);
       } catch {
-        // keep the previous value; the dashboard's average is the fallback
+        // keep the previous value (none at first: no time is shown)
       }
     };
     void load();
@@ -159,23 +161,14 @@ function CountdownTimer({ blocksRemaining, blockTime }: CountdownTimerProps): Re
 
 interface HalvingCountdownProps {
   bestBlock: number | null;
-  avgBlockTime: number | null;
 }
 
-export default function HalvingCountdown({
-  bestBlock,
-  avgBlockTime,
-}: HalvingCountdownProps): React.ReactNode {
+export default function HalvingCountdown({ bestBlock }: HalvingCountdownProps): React.ReactNode {
   const hasBlock = bestBlock !== null && typeof bestBlock === 'number' && bestBlock > 0;
   const currentReward = hasBlock ? getRewardAtBlock(bestBlock) : null;
   const nextBlock = hasBlock ? getNextReductionBlock(bestBlock) : null;
   const atMinimum = hasBlock && nextBlock === null;
-  const longTermBlockTime = useLongTermBlockTime();
-  const blockTime =
-    longTermBlockTime ??
-    (typeof avgBlockTime === 'number' && !isNaN(avgBlockTime) && avgBlockTime > 0
-      ? avgBlockTime
-      : null);
+  const blockTime = useLongTermBlockTime();
 
   const blocksRemaining = hasBlock && nextBlock !== null ? nextBlock - bestBlock : null;
   const eraStart =
@@ -227,7 +220,11 @@ export default function HalvingCountdown({
             Final reward era — no further reductions
           </div>
         ) : blocksRemaining !== null && hasBlock && blockTime !== null ? (
-          <CountdownTimer key={bestBlock} blocksRemaining={blocksRemaining} blockTime={blockTime} />
+          <CountdownTimer
+            key={`${bestBlock}-${blockTime}`}
+            blocksRemaining={blocksRemaining}
+            blockTime={blockTime}
+          />
         ) : (
           <TimerUnits days="--" hours="--" minutes="--" seconds="--" />
         )}
@@ -253,11 +250,7 @@ export default function HalvingCountdown({
               {blocksRemaining !== null && `${blocksRemaining.toLocaleString()} blocks remaining`}
               {blocksRemaining !== null &&
                 blockTime !== null &&
-                ` · ${blockTime.toFixed(1)} s per block (${
-                  longTermBlockTime !== null
-                    ? `average of the last ${SAMPLE_BLOCKS.toLocaleString()} blocks`
-                    : 'recent average'
-                })`}
+                ` · ${blockTime.toFixed(1)} s per block (average of the last ${SAMPLE_BLOCKS.toLocaleString()} blocks)`}
             </span>
           </div>
         </div>

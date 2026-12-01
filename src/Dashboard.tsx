@@ -1604,7 +1604,6 @@ function HomePage() {
                     ? Number(stats['bestBlock'].value)
                     : null
               }
-              avgBlockTime={stableAvgBlockTime}
             />
           </Suspense>
         </div>
