@@ -702,8 +702,8 @@ function HomePage() {
               return;
             }
 
-            // The server's position wins (it follows ipinfo.io, lib/geo.ts); stored
-            // coordinates only fill in for a node the server has not placed.
+            // The server's position wins (Cloudflare's location of the reporter, lib/geo.ts);
+            // stored coordinates only fill in for a node the server has not placed.
             setNodes(await addCoordinatesToNodes(typedMessage.data.nodes || []));
 
             // Check if bestBlock changed before resetting timer
@@ -1021,9 +1021,9 @@ function HomePage() {
                 }
               }
 
-              // The server's position wins: it follows ipinfo.io (lib/geo.ts), so a node it
-              // has moved moves on an open page too. Stored coordinates only fill in for a
-              // node the server has not placed.
+              // The server's position wins (Cloudflare's location of the reporter, lib/geo.ts),
+              // so a node that logs in again from elsewhere moves on an open page too. Stored
+              // coordinates only fill in for a node the server has not placed.
               setNodes(await addCoordinatesToNodes(typedMessage.data.nodes));
 
               // Update stable values ONLY on new blocks to prevent flickering - first value wins

@@ -14,7 +14,7 @@
 - **マップ**: Leaflet, React-Leaflet
 - **リアルタイム通信**: Primus 8 (WebSocket)
 - **バックエンド**: Express 5, Node.js 24+（`geoip-lite` 2 が Node 24 以上を要求する。本番は 24.22）
-- **地理情報**: ipinfo.io（ノードの位置。1 日 1 回問い合わせ直す）＋ geoip-lite（最初の表示と予備）
+- **地理情報**: Cloudflare の位置ヘッダー（Managed Transform「Add visitor location headers」）＋ geoip-lite（予備）
 - **Lint**: ESLint 10（`@eslint-react` + `typescript-eslint`）
 - **ビルド/開発**: Vite 8（`@vitejs/plugin-react`）。開発時は server.ts が Vite を middleware mode で内包
 - **ランタイム**: tsx（server.ts を TypeScript のまま実行）
@@ -44,7 +44,7 @@ vbc-stats/
 ├── lib/                        # サーバーサイドライブラリ（TypeScript）
 │   ├── express.ts              # Expressアプリ設定（/geoip 配線）
 │   ├── collection.ts           # ノードコレクション管理
-│   ├── geo.ts                  # ノードの位置を ipinfo.io に問い合わせる（答えは 1 日保持）
+│   ├── geo.ts                  # Cloudflare の位置ヘッダーからノードの位置を読む
 │   ├── routes/
 │   │   └── geoip.ts            # GeoIP APIハンドラ（Express）
 │   └── utils/
@@ -52,7 +52,7 @@ vbc-stats/
 ├── server.ts                   # 統合サーバー（Express + Vite/static + Primus）
 ├── test/
 │   ├── server.test.ts          # server.ts を起動して /api と /primus で確かめる（npm test）
-│   └── geo.test.ts             # lib/geo.ts（偽の fetch で。ネットワークなし）
+│   └── geo.test.ts             # lib/geo.ts（位置ヘッダーの読み取り）
 ├── vite.config.ts              # Vite 設定（client build → dist/、@ エイリアス）
 ├── public/                     # 静的ファイル
 ├── tsconfig.json               # 型チェック設定（src + server.ts + lib、paths: @/* → ./src/*）
@@ -105,7 +105,6 @@ PORT=5000              # 統合サーバーポート（Vite/static + WebSocket�
 WS_SECRET=xxx          # WebSocket認証シークレット（複数可：xxx|yyy|zzz）
 VITE_WS_URL=           # クライアント用WebSocket URL（省略時は同一オリジン、Viteがバンドルに露出）
 VITE_CARTO_API_KEY=    # 任意。CARTO ベースマップの API キー（未設定なら Esri のキー不要タイル。ビルド時に埋め込み）
-IPINFO_TOKEN=          # 任意。ipinfo.io のトークン（なくても無料枠で足りる。使うなら答えに loc が入るプラン）
 ```
 
 ## 重要な実装パターン
@@ -226,17 +225,18 @@ useEffect(() => {
 - サーバーがまだ持っていない値は null で送り、画面は「--」と出す（`formatStatValue()` は null も「値なし」として扱う。`Number(null)` の 0 を出さない）
 - テスト: `test/server.test.ts`（先端のブロックのガス上限・難易度・アンクル数、つながっていないノードを数えない）
 
-### 11. ノードの位置は ipinfo.io（geoip-lite は最初の表示と予備）
+### 11. ノードの位置は Cloudflare の位置ヘッダー（geoip-lite は予備）
 
-2026-12-02 まで、地図の位置は geoip-lite（同梱の GeoLite2）だけで決めていた。報告役の多くは Cloudflare を IPv6 で通ってくる。GeoLite2 はホスティングの IPv6 の多くを国単位でしか知らず、大阪の 2 台を日本の既定の点（東京）に、アムステルダムの 1 台を香港に置いていた。場所のわかっている公式 12 台で比べると、ipinfo.io はすべて正しい都市に置いた（大阪、東京、シンガポール、Ashburn、ストックホルム、シドニー、オランダ）。DB-IP は大阪を東京とし、RIPE IPmap は答えを返さなかった。
+2026-12-02 まで、地図の位置は geoip-lite（同梱の GeoLite2）だけで決めていた。報告役の多くは Cloudflare を IPv6 で通ってくる。GeoLite2 はホスティングの IPv6 の多くを国単位でしか知らず、大阪の 2 台を日本の既定の点（東京）に、アムステルダムの 1 台を香港に置いていた。
 
-- `setGeo()`（server.ts）はログイン時にまず geoip-lite で置く。`refineGeo()` が `lib/geo.ts` の `locate()` で ipinfo.io（`https://ipinfo.io/<ip>/json`）に問い合わせ、答えが来たら置き換える。その間に別のアドレスで入り直したノードには当てない
-- 答えはアドレスごとに 1 日保持する。1 時間ごとのタイマーが、1 日たったノードだけ問い合わせ直す（報告役は何日もつながったままなので、再起動なしで位置が追従する）。失敗（HTTP エラー・タイムアウト 5 秒）したときは前の答えのまま、1 時間後にやり直す
-- 運営者の上書き（`geo-overrides.json`）は今もすべてに優先する。本番では使っていない（ユーザーの指示で、固定ファイルではなく外部サービスで正確にする）
-- 外へ送るのは、認証を通った報告役の IP アドレスだけ。公開の `/geoip` は今も geoip-lite だけで、ipinfo.io には問い合わせない（誰でも ipinfo.io の枠を使えないように）
-- 画面は、ブロックのたびの一斉送信（`action: 'block'`、全ノードと位置）と `init` で、サーバーの位置を優先する（`addCoordinatesToNodes()`）。以前は一度覚えた座標を使い続けていたので、開いたままの画面ではサーバーが動かしたノードが動かなかった
+- 報告役は Cloudflare を通ってくるので、ゾーンの Managed Transform「Add visitor location headers」をオンにすると、ログイン（WebSocket の upgrade）のリクエストに Cloudflare が判定した位置が付く（`cf-ipcity`・`cf-region`・`cf-ipcountry`・`cf-iplatitude`・`cf-iplongitude`・`cf-timezone` など）。`lib/geo.ts` の `fromCloudflareHeaders()` がそれを読み、`setGeo()`（server.ts）は運営者の上書き（`geo-overrides.json`）の次、geoip-lite より先に使う。ヘッダーのない接続（直接の接続、Transform がオフ）は今までどおり geoip-lite
+- 外への問い合わせはしない（回数・規約・鍵の心配がない）。位置は接続ごとに付くので、報告役が入り直すたびに Cloudflare の最新の判定になる
+- ヘッダーは `cf-connecting-ip` と同じく、Cloudflare を通らずに直接つないだ相手なら偽れる。ただし使うのは認証を通った報告役だけで、ずれるのはその報告役自身の位置だけ
+- Node はヘッダーのバイトを Latin-1 として読むので、UTF-8 の都市名（Malmö など）は読み直す
+- 先に試した ipinfo.io（`https://ipinfo.io/<ip>/json`、2026-12-02 に 62363cd で本番に入れた）はやめた。トークンなしの API は「旧サービス」で上限の記載がなく、規約は他人に提供するサービスでの利用に商用ライセンスを求めると読める（無料の Lite は国単位だけ）。また、カリフォルニアにあるノードの IPv6 をアイダホとしていた
+- 画面は、ブロックのたびの一斉送信（`action: 'block'`、全ノードと位置）と `init` で、サーバーの位置を優先する（`addCoordinatesToNodes()`）。以前は一度覚えた座標を使い続けていたので、開いたままの画面ではノードが動かなかった
 - 毎秒の一斉送信（`setInterval` の `action: 'update'`）は `spark.readyState !== 1` で全部飛ばされていて、どの画面にも届いていない（Primus の OPEN は 3）。位置はブロックの一斉送信で届くので、そちらには頼らない
-- テスト: `test/geo.test.ts`（答えの読み取り、1 日の保持、失敗時の扱い、同時の問い合わせは 1 回）。本物の ipinfo.io を通した確認は、手元で `server.ts` を起動し、`CF-Connecting-IP` に大阪とアムステルダムのノードのアドレスを付けた偽の報告役でつないで、ダッシュボードの位置が Osaka・Lelystad (NL) に変わるのを見た
+- テスト: `test/geo.test.ts`（ヘッダーの読み取り、欠けた値・範囲外、UTF-8 の都市名）と `test/server.test.ts`（位置ヘッダー付きでつないだ報告役が、その位置でフィードに載る。Node の WebSocket は `{ headers }` を第 2 引数に取れる）
 
 ## コードスタイルガイドライン
 
@@ -312,7 +312,7 @@ export default function ComponentName(): React.ReactNode {
 
 1. **チャートが表示されない**: `ResponsiveContainer`の親要素に高さが設定されているか確認
 2. **WebSocket接続エラー**: ブラウザと同一ポートで動作するため、通常は設定不要
-3. **GeoIPデータなし**: `node_modules/geoip-lite/data` が存在するか確認（`npm run updatedb`で更新）。位置は ipinfo.io の答えで置き換わる（「11. ノードの位置」）。`ipinfo.io lookup for … failed` が続くときは無料枠かネットワークを疑う（`IPINFO_TOKEN` で枠を増やせる）
+3. **GeoIPデータなし**: `node_modules/geoip-lite/data` が存在するか確認（`npm run updatedb`で更新）。Cloudflare 経由なら位置は位置ヘッダーから取る（「11. ノードの位置」）。ログに `(Cloudflare)` の `Geo for` が出ないときは、ゾーンの Managed Transform「Add visitor location headers」がオンか確かめる
 4. **Latencyが0ms**: gethは文字列でlatencyを送信するため型変換を確認
 5. **Total Difficultyが表示されない**: gethは`totalDiff`フィールド名で文字列として送信
 6. **マップでブロック番号が"0"**: `block !== undefined && block > 0`でフィルタリング

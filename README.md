@@ -105,7 +105,7 @@ Open [http://localhost:5000](http://localhost:5000) to view the dashboard.
 | Maps       | [Leaflet](https://leafletjs.com) + React-Leaflet |
 | Real-time  | [Primus 8](https://github.com/primus/primus)     |
 | Backend    | [Express 5](https://expressjs.com) + Node.js 24+ |
-| GeoIP      | ipinfo.io + geoip-lite (first answer, fallback)  |
+| GeoIP      | Cloudflare location headers + geoip-lite         |
 | Linting    | ESLint 10 + Prettier 3                           |
 
 ## 🛠️ Available Scripts
@@ -180,28 +180,25 @@ VITE_CARTO_API_KEY=    # Optional CARTO basemap key (omit → Esri dark tiles, n
 
 ### Node locations
 
-Node positions come from [ipinfo.io](https://ipinfo.io). When a reporter logs in,
-the server places it with the bundled `geoip-lite` database at once, then asks
-ipinfo.io where the reporter's address is and moves the node when the answer
-arrives. It asks again once a day while the reporter stays connected, so
-positions follow address and datacenter changes without a restart; after a
-failed request it keeps the last answer and tries again an hour later.
+Reporters usually reach the server through Cloudflare. Turn on the zone's
+Managed Transform **Add visitor location headers** and every reporter's login
+request carries Cloudflare's location of the reporter (`cf-ipcity`,
+`cf-ipcountry`, `cf-iplatitude`, `cf-iplongitude`, …); the server places the
+node there. It needs no outside request, and the location is fresh on every
+reconnect. Like `CF-Connecting-IP`, these headers are trusted as sent, so only
+an authenticated reporter that bypasses Cloudflare could misplace itself.
 
-geoip-lite alone is inaccurate for IPv6 and cloud/hosting ranges: its free
-GeoLite2 snapshot often knows only the country (sometimes the wrong one), so
-nodes land on the country's default point.
+Without the headers (a direct connection, or the transform off) the server
+falls back to the bundled `geoip-lite` database, which is inaccurate for IPv6
+and cloud/hosting ranges: its free GeoLite2 snapshot often knows only the
+country (sometimes the wrong one), so nodes land on the country's default point.
 
-- **ipinfo.io allowance** — one request per reporter address a day fits ipinfo.io's
-  free allowance. To use a token, set `IPINFO_TOKEN` in `.env` (choose a plan whose
-  answers include the position, `loc`). Only authenticated reporters' addresses
-  are sent; the public `/geoip` endpoint still answers from geoip-lite only.
 - **Pin known nodes** — copy `geo-overrides.example.json` to `geo-overrides.json`
   (git-ignored) or point `GEO_OVERRIDES_FILE` at your own file, then restart.
   Each key matches a node's id or display name and takes precedence over every
-  lookup.
+  other source.
 - **Refresh the geoip-lite database** — set a free MaxMind `LICENSE_KEY` in `.env`
-  and run `npm run updatedb`, then restart. This improves the first answer and
-  the fallback.
+  and run `npm run updatedb`, then restart. This improves the fallback.
 
 ### Map tiles
 

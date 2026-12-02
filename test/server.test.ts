@@ -1,7 +1,8 @@
 // Starts server.ts on a free port and talks to it the way a node's ethstats reporter does (/api)
 // and the way the dashboard does (/primus). Checks what the dashboard feed and outside monitoring
-// rely on: a reporter with a shared secret is listed with its block and peers, one without is
-// refused, and a forged height far ahead of the others is dropped.
+// rely on: a reporter with a shared secret is listed with its block and peers (and placed where
+// Cloudflare's location headers say), one without is refused, and a forged height far ahead of
+// the others is dropped.
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -15,6 +16,9 @@ interface FeedNode {
   id: string;
   block: number;
   peers: number;
+  latitude: number | null;
+  longitude: number | null;
+  geo: { city?: string; country?: string } | null;
 }
 
 interface Message {
@@ -35,9 +39,10 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-/** A WebSocket whose JSON messages can be awaited. */
-function connect(path: string) {
-  const ws = new WebSocket(`${base}${path}`);
+/** A WebSocket whose JSON messages can be awaited. `headers` go with the upgrade request. */
+function connect(path: string, headers: Record<string, string> = {}) {
+  // Node's WebSocket (undici) takes { headers } as its second argument; the DOM type does not.
+  const ws = new WebSocket(`${base}${path}`, { headers } as unknown as string[]);
   const received: Message[] = [];
   let closed = false;
   let wake = (): void => {};
@@ -112,8 +117,8 @@ async function waitForNode(
   assert.fail(`node ${id} not as expected in the feed: ${JSON.stringify(last)}`);
 }
 
-async function reporter(id: string, secret: string) {
-  const socket = connect('/api');
+async function reporter(id: string, secret: string, headers: Record<string, string> = {}) {
+  const socket = connect('/api', headers);
   await socket.opened;
   socket.send('hello', {
     id,
@@ -196,6 +201,24 @@ test('every secret in the WS_SECRET list is accepted', async () => {
   await node.next((message) => message.emit?.[0] === 'ready');
   node.send('block', { id: 'test-node-2', block: block(HEIGHT) });
   await waitForNode('test-node-2', (n) => n.block === HEIGHT);
+  node.close();
+});
+
+test('a reporter is placed where Cloudflare locates it', async () => {
+  // What Cloudflare's "Add visitor location headers" adds to the reporter's upgrade request.
+  const node = await reporter('test-node-geo', SECRETS[0], {
+    'cf-connecting-ip': '2001:db8::9154',
+    'cf-ipcity': 'Osaka',
+    'cf-ipcountry': 'JP',
+    'cf-region': 'Osaka',
+    'cf-iplatitude': '34.69379',
+    'cf-iplongitude': '135.50107',
+    'cf-timezone': 'Asia/Tokyo',
+  });
+  await node.next((message) => message.emit?.[0] === 'ready');
+  const listed = await waitForNode('test-node-geo', (n) => n.geo?.city === 'Osaka');
+  assert.equal(listed.geo?.country, 'JP');
+  assert.deepEqual([listed.latitude, listed.longitude], [34.69379, 135.50107]);
   node.close();
 });
 

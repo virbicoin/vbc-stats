@@ -1,88 +1,43 @@
-// Where a node is, according to ipinfo.io.
+// Where a node is, from Cloudflare's visitor location headers.
 //
-// geoip-lite's bundled GeoLite2 snapshot knows only the country for many hosting IPv6 ranges,
-// and sometimes not even that: on 2026-12-02 it put two Osaka nodes on its point for Japan
-// (Tokyo) and an Amsterdam node in Hong Kong. ipinfo.io placed all twelve official nodes in
-// the right city (Osaka, Tokyo, Singapore, Ashburn, Stockholm, Sydney, the Netherlands) and
-// keeps its data current. So the server asks ipinfo.io where a reporter's address is when the
-// reporter logs in, and again once a day while it stays connected (server.ts). geoip-lite
-// gives the first answer and stays as the fallback when ipinfo.io cannot be reached.
+// Reporters reach the server through Cloudflare. With the zone's Managed Transform
+// "Add visitor location headers" turned on, every request Cloudflare forwards (the
+// reporter's WebSocket upgrade included) carries Cloudflare's location of the client:
+// cf-ipcity, cf-region, cf-ipcountry, cf-iplatitude, cf-iplongitude, cf-timezone, …
 //
-// The requests use ipinfo.io's free allowance (one per reporter address a day). IPINFO_TOKEN,
-// if set, is sent as a bearer token; use one whose plan includes the city position (`loc`).
+// geoip-lite's bundled GeoLite2 snapshot knows only the country for many hosting IPv6
+// ranges, and sometimes not even that: on 2026-12-02 it put two Osaka nodes on its point
+// for Japan (Tokyo) and an Amsterdam node in Hong Kong. Cloudflare keeps its data current,
+// and reading it costs no request to anyone, so it comes first; geoip-lite stays as the
+// fallback for connections without the headers (a direct connection, or the transform off).
 import type { GeoData } from './collection.js';
 
-const REFRESH_MS = 24 * 60 * 60 * 1000; // ask again after a day
-const RETRY_MS = 60 * 60 * 1000; // after a failed request, try again in an hour
-const TIMEOUT_MS = 5_000;
+type Headers = Record<string, string | string[] | undefined>;
 
-export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
-
-interface Entry {
-  geo: GeoData | null; // the last answer with a position, kept through failed requests
-  due: number; // when to ask again (ms since the epoch)
+function header(headers: Headers, name: string): string {
+  const raw = headers[name];
+  const value = (Array.isArray(raw) ? raw[0] : raw)?.trim() ?? '';
+  // Node reads header bytes as Latin-1; Cloudflare sends UTF-8 (e.g. "Malmö").
+  const utf8 = Buffer.from(value, 'latin1').toString('utf8');
+  return utf8.includes('�') ? value : utf8;
 }
 
-const entries = new Map<string, Entry>();
-const running = new Map<string, Promise<GeoData | null>>();
-
-/** ipinfo.io's JSON answer as GeoData, or null when it has no usable position. */
-export function fromIpinfo(body: unknown): GeoData | null {
-  if (!body || typeof body !== 'object') return null;
-  const answer = body as Record<string, unknown>;
-  if (typeof answer.loc !== 'string') return null; // e.g. {"bogon": true} for private addresses
-  const [lat, lon] = answer.loc.split(',').map(Number);
+/** Cloudflare's location of the client, or null when the request does not carry one. */
+export function fromCloudflareHeaders(headers: Headers | undefined): GeoData | null {
+  if (!headers) return null;
+  const latText = header(headers, 'cf-iplatitude');
+  const lonText = header(headers, 'cf-iplongitude');
+  if (!latText || !lonText) return null;
+  const lat = Number(latText);
+  const lon = Number(lonText);
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
     return null;
   }
-  const text = (value: unknown): string => (typeof value === 'string' ? value : '');
   return {
-    country: text(answer.country),
-    region: text(answer.region),
-    city: text(answer.city),
-    timezone: text(answer.timezone),
+    country: header(headers, 'cf-ipcountry'),
+    region: header(headers, 'cf-region'),
+    city: header(headers, 'cf-ipcity'),
+    timezone: header(headers, 'cf-timezone'),
     ll: [lat, lon],
   };
-}
-
-/**
- * Where `ip` is: the stored answer until it is a day old, otherwise a new request to
- * ipinfo.io. Null when ipinfo.io has not given a position for the address.
- */
-export function locate(
-  ip: string,
-  fetchImpl: Fetch = fetch,
-  now = Date.now()
-): Promise<GeoData | null> {
-  const entry = entries.get(ip);
-  if (entry && now < entry.due) return Promise.resolve(entry.geo);
-  const pending = running.get(ip);
-  if (pending) return pending;
-
-  const request = ask(ip, fetchImpl)
-    .then((geo) => {
-      entries.set(ip, { geo, due: now + REFRESH_MS });
-      return geo;
-    })
-    .catch((err: unknown) => {
-      const reason = err instanceof Error ? err.message : String(err);
-      console.warn(`ipinfo.io lookup for ${ip} failed (${reason}); trying again in an hour`);
-      const kept = entry?.geo ?? null;
-      entries.set(ip, { geo: kept, due: now + RETRY_MS });
-      return kept;
-    })
-    .finally(() => running.delete(ip));
-  running.set(ip, request);
-  return request;
-}
-
-async function ask(ip: string, fetchImpl: Fetch): Promise<GeoData | null> {
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  if (process.env.IPINFO_TOKEN) headers.Authorization = `Bearer ${process.env.IPINFO_TOKEN}`;
-  const response = await fetchImpl(`https://ipinfo.io/${encodeURIComponent(ip)}/json`, {
-    headers,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return fromIpinfo(await response.json());
 }

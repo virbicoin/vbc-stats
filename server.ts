@@ -6,8 +6,8 @@
 import expressApp from './lib/express.js';
 import { banned, reserved, loadGeoOverrides } from './lib/utils/config.js';
 import Collection from './lib/collection.js';
-import type { NodeData } from './lib/collection.js';
-import { locate } from './lib/geo.js';
+import type { GeoData, NodeData } from './lib/collection.js';
+import { fromCloudflareHeaders } from './lib/geo.js';
 import geoip from 'geoip-lite';
 import http from 'http';
 import Primus from 'primus';
@@ -88,37 +88,10 @@ function isLocalOrPrivate(ip: string): boolean {
   );
 }
 
-// geoip-lite places a node at once; ipinfo.io's answer replaces it when it arrives
-// (lib/geo.ts explains why). Nothing changes if the node has gone or logged in again
-// from another address in the meantime.
-function refineGeo(id: string, ip: string): void {
-  void locate(ip).then((geo) => {
-    const node = Nodes.getNode({ id });
-    if (!geo?.ll || !node || node.info?.ip !== ip || geoOverrideFor(node)) return;
-    const [latitude, longitude] = geo.ll;
-    if (node.latitude !== latitude || node.longitude !== longitude) {
-      console.log(`Geo for ${id}: ${geo.city || '?'}, ${geo.country || '?'} (ipinfo.io)`);
-    }
-    node.geo = geo;
-    node.latitude = latitude;
-    node.longitude = longitude;
-  });
-}
-
-// Reporters stay connected for days, so ask again for each one once its answer is a
-// day old (locate() keeps answers for a day and asks only then).
-setInterval(
-  () => {
-    for (const node of Nodes.all()) {
-      const ip = node.info?.ip;
-      if (ip && !isLocalOrPrivate(ip) && !geoOverrideFor(node)) refineGeo(node.id, ip);
-    }
-  },
-  60 * 60 * 1000
-).unref();
-
-// Function to set geographic information for a node
-function setGeo(node: NodeData, ip: string): NodeData {
+// Function to set geographic information for a node. `cloudflare` is Cloudflare's
+// location of the reporter from its login request (lib/geo.ts), which comes before
+// geoip-lite; operator overrides still come first.
+function setGeo(node: NodeData, ip: string, cloudflare: GeoData | null = null): NodeData {
   if (!ip) return node;
 
   let cleanIp = ip;
@@ -144,6 +117,16 @@ function setGeo(node: NodeData, ip: string): NodeData {
     };
     node.latitude = override.ll[0];
     node.longitude = override.ll[1];
+    return node;
+  }
+
+  if (cloudflare?.ll) {
+    node.geo = cloudflare;
+    node.latitude = cloudflare.ll[0];
+    node.longitude = cloudflare.ll[1];
+    console.log(
+      `Geo for ${node.id}: ${cloudflare.city || '?'}, ${cloudflare.country || '?'} (Cloudflare)`
+    );
     return node;
   }
 
@@ -188,7 +171,6 @@ function setGeo(node: NodeData, ip: string): NodeData {
     node.longitude = 139.6917;
   }
 
-  refineGeo(node.id, cleanIp);
   return node;
 }
 
@@ -656,7 +638,7 @@ apiPrimus.on('connection', (spark: any) => {
 
         const addedNode = Nodes.getNode({ id: data.id });
         if (addedNode) {
-          setGeo(addedNode, nodeIP);
+          setGeo(addedNode, nodeIP, fromCloudflareHeaders(spark.request?.headers));
 
           console.log('Node details:', {
             id: addedNode.id,
