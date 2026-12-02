@@ -910,20 +910,14 @@ apiPrimus.on('connection', (spark: any) => {
         const updatedStats = calculateStats(allNodes);
         const nodesData = allNodes.map(serializeNode);
 
+        // No latency ping here: right after this message the page is busy with it, and
+        // the ping measured that instead of the connection (Page Latency jumped). The
+        // pages are pinged every 10 s instead (src/latency.ts smooths what they show).
         clientPrimus.forEach((clientSpark: any) => {
           clientSpark.write({
             action: 'block',
             data: { nodes: nodesData, stats: updatedStats },
           });
-
-          if (clientSpark && clientSpark.id && !clientSpark.destroyed) {
-            try {
-              const serverTime = Date.now();
-              clientSpark.write({ action: 'client-ping', data: { serverTime } });
-            } catch (error) {
-              console.error('Error sending immediate ping:', error);
-            }
-          }
         });
       } else if (err) {
         console.error('Block error:', err);

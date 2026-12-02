@@ -27,6 +27,7 @@ vbc-stats/
 ├── src/                        # フロントエンドソース（SPA）
 │   ├── main.tsx                # エントリポイント（createRoot）
 │   ├── App.tsx                 # ルート（Header + Dashboard + Footer）
+│   ├── latency.ts              # Page Latency の表示値（直近 6 回の中央値。小さな揺れでは動かない）
 │   ├── Dashboard.tsx           # メインダッシュボード（旧 app/page.tsx）
 │   ├── index.css               # グローバルスタイル（Tailwind）
 │   ├── components/             # 再利用可能UIコンポーネント
@@ -53,7 +54,8 @@ vbc-stats/
 ├── test/
 │   ├── server.test.ts          # server.ts を起動して /api と /primus で確かめる（npm test）
 │   ├── geo.test.ts             # lib/geo.ts（位置ヘッダーの読み取り）
-│   └── collection.test.ts      # lib/collection.ts（切れたノードを外すまでの時間）
+│   ├── collection.test.ts      # lib/collection.ts（切れたノードを外すまでの時間）
+│   └── latency.test.ts         # src/latency.ts（Page Latency の表示値）
 ├── vite.config.ts              # Vite 設定（client build → dist/、@ エイリアス）
 ├── public/                     # 静的ファイル
 ├── tsconfig.json               # 型チェック設定（src + server.ts + lib、paths: @/* → ./src/*）
@@ -247,6 +249,14 @@ useEffect(() => {
 - 30 分なのは、外の監視（vbc-monitor。中央値から約 6 分遅れたノードを、5 分おきの 2 回で異常にする）が先に「遅れ」を知らせ、消えたときに「消えました」と知らせられるようにするため。短くすると、止まった報告役が通知なしに消える
 - 報告役は、新しい接続でログインしてから古い接続が閉じることがある。古い接続が閉じてもノードを「切れた」にしない（`markAway()` は、そのノードを持っている接続（`node.spark`）のときだけ印を付ける）
 - テスト: `test/collection.test.ts`（外すまでの時間、ログインし直したら残る、最初に切れた時刻から数える）、`test/server.test.ts`（切れたら inactive、つなぎ直しは active のまま。持ち主の確認を外すと失敗することを確かめた）
+
+### 13. Page Latency は直近 6 回の中央値で、小さな揺れでは動かさない
+
+Page Latency は、サーバーがページに送る ping（`client-ping`）の往復の半分。2026-12-02 まで、ヘッダーは 1 回ごとの値をそのまま出していて、サーバーはブロックの一斉送信の直後にも ping を送っていた（ページがその大きなメッセージを処理している最中に測るので、接続ではなくページの処理待ちを測って値が跳ねた）。値をならすための `stablePageLatency` は、サーバーのヘッダーの数値に latency がなく、一度も値が入っていなかった。
+
+- サーバーの ping は 10 秒ごとと、接続の 1 秒後だけ（ブロックの直後には送らない）
+- ページは `nextPageLatency()`（`src/latency.ts`）で、直近 6 回（約 1 分）の中央値を出し、表示中の値から 3 ms か 1 割より大きく動いたときだけ表示を変える。1 回だけ遅い値（ページが忙しい、パケットの再送）では動かない
+- テスト: `test/latency.test.ts`
 
 ## コードスタイルガイドライン
 

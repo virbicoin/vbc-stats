@@ -10,6 +10,7 @@ import {
   FaMoneyBillWave,
 } from 'react-icons/fa';
 import type { ChartHistory } from '@/components/Charts';
+import { nextPageLatency } from '@/latency';
 // GeoIP-lite import for server-side IP geolocation
 // Note: This will only work on the server side, so we'll use a different approach for client-side
 
@@ -131,12 +132,13 @@ function HomePage() {
   const [lastBlockTimestamp, setLastBlockTimestamp] = useState<number | null>(null);
   const [pageLatency, setPageLatency] = useState<number>(0);
   const [latencyRetryCount, setLatencyRetryCount] = useState<number>(0);
-  const [lastValidLatency, setLastValidLatency] = useState<number>(0);
+  // The last round-trip samples and the figure shown from them (src/latency.ts)
+  const latencySamplesRef = useRef<number[]>([]);
+  const pageLatencyRef = useRef<number>(0);
 
   // Stable values to prevent flickering - use first value after block update
   const [stableAvgBlockTime, setStableAvgBlockTime] = useState<number | null>(null);
   const [stableDifficulty, setStableDifficulty] = useState<number | null>(null);
-  const [stablePageLatency, setStablePageLatency] = useState<number>(0);
   const [stableAvgNetworkHashrate, setStableAvgNetworkHashrate] = useState<number | null>(null);
   const [stableUncles, setStableUncles] = useState<number | null>(null);
   const [stableBestBlock, setStableBestBlock] = useState<number | null>(null);
@@ -630,8 +632,6 @@ function HomePage() {
 
             wsReconnectTimeoutRef.current = setTimeout(() => {
               wsInitializingRef.current = false; // Allow reconnection after delay
-              // Force a re-render to trigger reconnection by updating a state variable
-              setLastValidLatency((prev) => prev); // Trigger re-render without changing value
             }, reconnectDelay);
 
             setErrorStats(
@@ -828,9 +828,6 @@ function HomePage() {
                 typeof newStats['avgNetworkHashrate'].value === 'number'
               ) {
                 setStableAvgNetworkHashrate(Number(newStats['avgNetworkHashrate'].value));
-              }
-              if (newStats['latency'] && typeof newStats['latency'].value === 'number') {
-                setStablePageLatency(Number(newStats['latency'].value));
               }
               if (newStats['uncles'] && typeof newStats['uncles'].value === 'number') {
                 setStableUncles(Number(newStats['uncles'].value));
@@ -1055,9 +1052,6 @@ function HomePage() {
                 ) {
                   setStableAvgNetworkHashrate(Number(blockStats['avgNetworkHashrate'].value));
                 }
-                if (blockStats['latency'] && typeof blockStats['latency'].value === 'number') {
-                  setStablePageLatency(Number(blockStats['latency'].value));
-                }
                 if (blockStats['uncles'] && typeof blockStats['uncles'].value === 'number') {
                   setStableUncles(Number(blockStats['uncles'].value));
                 }
@@ -1219,18 +1213,14 @@ function HomePage() {
             }
           } else if (typedMessage.action === 'client-latency' && typedMessage.data) {
             if (typedMessage.data.latency !== undefined && typedMessage.data.latency > 0) {
-              const newLatency = Math.round(typedMessage.data.latency);
-              // Update both state variables
-              setPageLatency(newLatency);
-              setLastValidLatency(newLatency);
-              // DO NOT update stable latency here - only use block update values to prevent flickering
-              setStats((prevStats) => ({
-                ...prevStats,
-                pageLatency: {
-                  value: newLatency,
-                  unit: 'ms',
-                },
-              }));
+              // The median of the last samples, moved only by real changes (src/latency.ts)
+              const shown = nextPageLatency(
+                latencySamplesRef.current,
+                Number(typedMessage.data.latency),
+                pageLatencyRef.current
+              );
+              pageLatencyRef.current = shown;
+              setPageLatency(shown);
               // Reset retry count on successful latency update
               setLatencyRetryCount(0);
             } else {
@@ -1530,33 +1520,13 @@ function HomePage() {
               )}
             </div>
             <div className="mb-1 text-2xl font-bold text-white">
-              {(() => {
-                // Priority order: stablePageLatency > stats > pageLatency > lastValidLatency > fallback
-                if (stablePageLatency > 0) {
-                  return `${stablePageLatency} ms`;
-                } else if (
-                  stats['pageLatency']?.value &&
-                  typeof stats['pageLatency'].value === 'number' &&
-                  stats['pageLatency'].value > 0
-                ) {
-                  return `${stats['pageLatency'].value} ms`;
-                } else if (pageLatency > 0) {
-                  return `${pageLatency} ms`;
-                } else if (lastValidLatency > 0 && latencyRetryCount < 5) {
-                  return `${lastValidLatency} ms*`;
-                } else if (latencyRetryCount > 0) {
-                  return `-- (retry: ${latencyRetryCount})`;
-                } else {
-                  return '--';
-                }
-              })()}
+              {pageLatency > 0
+                ? `${pageLatency} ms`
+                : latencyRetryCount > 0
+                  ? `-- (retry: ${latencyRetryCount})`
+                  : '--'}
             </div>
-            <div className="text-sm tracking-wide text-gray-400 uppercase">
-              Page Latency
-              {lastValidLatency > 0 && latencyRetryCount > 0 && latencyRetryCount < 5 && (
-                <span className="text-xs"> (*last known)</span>
-              )}
-            </div>
+            <div className="text-sm tracking-wide text-gray-400 uppercase">Page Latency</div>
           </div>
         </div>
 
