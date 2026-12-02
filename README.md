@@ -105,7 +105,7 @@ Open [http://localhost:5000](http://localhost:5000) to view the dashboard.
 | Maps       | [Leaflet](https://leafletjs.com) + React-Leaflet |
 | Real-time  | [Primus 8](https://github.com/primus/primus)     |
 | Backend    | [Express 5](https://expressjs.com) + Node.js 24+ |
-| GeoIP      | geoip-lite                                       |
+| GeoIP      | ipinfo.io + geoip-lite (first answer, fallback)  |
 | Linting    | ESLint 10 + Prettier 3                           |
 
 ## 🛠️ Available Scripts
@@ -178,19 +178,30 @@ VITE_WS_URL=           # Client WebSocket URL (omit for same-origin)
 VITE_CARTO_API_KEY=    # Optional CARTO basemap key (omit → Esri dark tiles, no key)
 ```
 
-### GeoIP accuracy
+### Node locations
 
-Node locations come from the bundled `geoip-lite` database, whose free GeoLite2
-snapshot is inaccurate for IPv6 and cloud/hosting ranges (these often resolve to
-the provider's home country rather than the datacenter region). Two optional,
-deployment-specific knobs improve this without changing source code:
+Node positions come from [ipinfo.io](https://ipinfo.io). When a reporter logs in,
+the server places it with the bundled `geoip-lite` database at once, then asks
+ipinfo.io where the reporter's address is and moves the node when the answer
+arrives. It asks again once a day while the reporter stays connected, so
+positions follow address and datacenter changes without a restart; after a
+failed request it keeps the last answer and tries again an hour later.
 
-- **Refresh the database** — set a free MaxMind `LICENSE_KEY` in `.env` and run
-  `npm run updatedb`, then rebuild/restart. Improves coverage but cannot fix
-  cloud-range misattribution.
+geoip-lite alone is inaccurate for IPv6 and cloud/hosting ranges: its free
+GeoLite2 snapshot often knows only the country (sometimes the wrong one), so
+nodes land on the country's default point.
+
+- **ipinfo.io allowance** — one request per reporter address a day fits ipinfo.io's
+  free allowance. To use a token, set `IPINFO_TOKEN` in `.env` (choose a plan whose
+  answers include the position, `loc`). Only authenticated reporters' addresses
+  are sent; the public `/geoip` endpoint still answers from geoip-lite only.
 - **Pin known nodes** — copy `geo-overrides.example.json` to `geo-overrides.json`
   (git-ignored) or point `GEO_OVERRIDES_FILE` at your own file, then restart.
-  Each key matches a node's id or display name and takes precedence over geoip.
+  Each key matches a node's id or display name and takes precedence over every
+  lookup.
+- **Refresh the geoip-lite database** — set a free MaxMind `LICENSE_KEY` in `.env`
+  and run `npm run updatedb`, then restart. This improves the first answer and
+  the fallback.
 
 ### Map tiles
 

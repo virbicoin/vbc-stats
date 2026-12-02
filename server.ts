@@ -7,6 +7,7 @@ import expressApp from './lib/express.js';
 import { banned, reserved, loadGeoOverrides } from './lib/utils/config.js';
 import Collection from './lib/collection.js';
 import type { NodeData } from './lib/collection.js';
+import { locate } from './lib/geo.js';
 import geoip from 'geoip-lite';
 import http from 'http';
 import Primus from 'primus';
@@ -67,6 +68,55 @@ let blockHistory: BlockHistoryEntry[] = [];
 // geo-overrides.json / GEO_OVERRIDES_FILE is present. See lib/utils/config.ts.
 const geoOverrides = loadGeoOverrides();
 
+// Operator overrides win over every lookup. Match on node id first, then display
+// name, since the reporter id and the shown name can differ between clients.
+function geoOverrideFor(node: NodeData) {
+  const override =
+    geoOverrides[node.id] || (node.info?.name ? geoOverrides[node.info.name] : undefined);
+  return override && Array.isArray(override.ll) && override.ll.length === 2 ? override : undefined;
+}
+
+function isLocalOrPrivate(ip: string): boolean {
+  return (
+    ip === '127.0.0.1' ||
+    ip === 'localhost' ||
+    ip === '::1' ||
+    ip.startsWith('10.') ||
+    ip.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(ip) ||
+    ip === '0.0.0.0'
+  );
+}
+
+// geoip-lite places a node at once; ipinfo.io's answer replaces it when it arrives
+// (lib/geo.ts explains why). Nothing changes if the node has gone or logged in again
+// from another address in the meantime.
+function refineGeo(id: string, ip: string): void {
+  void locate(ip).then((geo) => {
+    const node = Nodes.getNode({ id });
+    if (!geo?.ll || !node || node.info?.ip !== ip || geoOverrideFor(node)) return;
+    const [latitude, longitude] = geo.ll;
+    if (node.latitude !== latitude || node.longitude !== longitude) {
+      console.log(`Geo for ${id}: ${geo.city || '?'}, ${geo.country || '?'} (ipinfo.io)`);
+    }
+    node.geo = geo;
+    node.latitude = latitude;
+    node.longitude = longitude;
+  });
+}
+
+// Reporters stay connected for days, so ask again for each one once its answer is a
+// day old (locate() keeps answers for a day and asks only then).
+setInterval(
+  () => {
+    for (const node of Nodes.all()) {
+      const ip = node.info?.ip;
+      if (ip && !isLocalOrPrivate(ip) && !geoOverrideFor(node)) refineGeo(node.id, ip);
+    }
+  },
+  60 * 60 * 1000
+).unref();
+
 // Function to set geographic information for a node
 function setGeo(node: NodeData, ip: string): NodeData {
   if (!ip) return node;
@@ -79,12 +129,8 @@ function setGeo(node: NodeData, ip: string): NodeData {
   if (!node.info) node.info = {};
   node.info.ip = cleanIp;
 
-  // Operator overrides win over geoip-lite (inaccurate for IPv6 / cloud IPs).
-  // Match on node id first, then display name, since the reporter id and the
-  // shown name can differ between client implementations.
-  const override =
-    geoOverrides[node.id] || (node.info.name ? geoOverrides[node.info.name] : undefined);
-  if (override && Array.isArray(override.ll) && override.ll.length === 2) {
+  const override = geoOverrideFor(node);
+  if (override) {
     node.geo = {
       range: [0, 0],
       country: override.country ?? '',
@@ -101,14 +147,7 @@ function setGeo(node: NodeData, ip: string): NodeData {
     return node;
   }
 
-  const isLocalhost = cleanIp === '127.0.0.1' || cleanIp === 'localhost' || cleanIp === '::1';
-  const isPrivateIP =
-    cleanIp.startsWith('10.') ||
-    cleanIp.startsWith('192.168.') ||
-    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(cleanIp) ||
-    cleanIp === '0.0.0.0';
-
-  if (isLocalhost || isPrivateIP) {
+  if (isLocalOrPrivate(cleanIp)) {
     console.log('Detected localhost/private IP:', cleanIp, '- Setting to Tokyo');
     node.geo = {
       range: [0, 0],
@@ -149,6 +188,7 @@ function setGeo(node: NodeData, ip: string): NodeData {
     node.longitude = 139.6917;
   }
 
+  refineGeo(node.id, cleanIp);
   return node;
 }
 

@@ -702,26 +702,9 @@ function HomePage() {
               return;
             }
 
-            // Only process coordinates for new nodes or if we don't have coordinates yet
-            const incomingNodes = typedMessage.data.nodes || [];
-            const needsCoordinateProcessing = incomingNodes.some((node) => {
-              const stored = nodeCoordinatesRef.current.get(node.id);
-              return !stored && (!node.latitude || !node.longitude);
-            });
-
-            let nodesWithCoords;
-            if (needsCoordinateProcessing) {
-              nodesWithCoords = await addCoordinatesToNodes(incomingNodes);
-            } else {
-              // Use existing coordinates to avoid unnecessary processing
-              nodesWithCoords = incomingNodes.map((node) => {
-                const stored = nodeCoordinatesRef.current.get(node.id);
-                return stored
-                  ? { ...node, latitude: stored.latitude, longitude: stored.longitude }
-                  : node;
-              });
-            }
-            setNodes(nodesWithCoords);
+            // The server's position wins (it follows ipinfo.io, lib/geo.ts); stored
+            // coordinates only fill in for a node the server has not placed.
+            setNodes(await addCoordinatesToNodes(typedMessage.data.nodes || []));
 
             // Check if bestBlock changed before resetting timer
             const newStats = typedMessage.data.stats || {};
@@ -1038,26 +1021,10 @@ function HomePage() {
                 }
               }
 
-              // Process nodes with coordinate preservation - avoid unnecessary coordinate processing
-              const incomingNodes = typedMessage.data.nodes;
-              const needsCoordinateProcessing = incomingNodes.some((node) => {
-                const stored = nodeCoordinatesRef.current.get(node.id);
-                return !stored && (!node.latitude || !node.longitude);
-              });
-
-              let nodesWithCoords;
-              if (needsCoordinateProcessing) {
-                nodesWithCoords = await addCoordinatesToNodes(incomingNodes);
-              } else {
-                // Use existing coordinates to avoid unnecessary processing
-                nodesWithCoords = incomingNodes.map((node) => {
-                  const stored = nodeCoordinatesRef.current.get(node.id);
-                  return stored
-                    ? { ...node, latitude: stored.latitude, longitude: stored.longitude }
-                    : node;
-                });
-              }
-              setNodes(nodesWithCoords);
+              // The server's position wins: it follows ipinfo.io (lib/geo.ts), so a node it
+              // has moved moves on an open page too. Stored coordinates only fill in for a
+              // node the server has not placed.
+              setNodes(await addCoordinatesToNodes(typedMessage.data.nodes));
 
               // Update stable values ONLY on new blocks to prevent flickering - first value wins
               const blockStats = typedMessage.data.stats;
