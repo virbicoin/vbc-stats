@@ -62,6 +62,8 @@ export interface NodeData {
   spark?: string;
   latency?: number;
   secret?: string;
+  /** When the reporter's connection was lost (ms since the epoch); unset while it is connected. */
+  disconnectedAt?: number;
 }
 
 type Callback<T = NodeData> = (err: Error | null, data?: T) => void;
@@ -137,6 +139,7 @@ export default class Collection {
     // next `block` event. Merge identity here but preserve prior stats.
     const { stats: incomingStats, ...identity } = node;
     Object.assign(existing, identity);
+    delete existing.disconnectedAt;
     if (incomingStats) {
       existing.stats = { ...existing.stats, ...incomingStats };
     }
@@ -161,14 +164,30 @@ export default class Collection {
     return this.nodes.get(query.id);
   }
 
-  inactive(nodeId: string, callback?: Callback): void {
+  inactive(nodeId: string, callback?: Callback, now = Date.now()): void {
     const node = this.nodes.get(nodeId);
     if (node && node.stats) {
       node.stats.active = false;
+      node.disconnectedAt ??= now;
       if (callback) callback(null, node);
     } else {
       if (callback) callback(new Error('Node not found'));
     }
+  }
+
+  /**
+   * Drops the nodes whose reporter has been away for at least `maxAgeMs` (a reporter
+   * that logs in again before that keeps its entry). Returns the ids it dropped.
+   */
+  removeGone(maxAgeMs: number, now = Date.now()): string[] {
+    const gone: string[] = [];
+    for (const [id, node] of this.nodes) {
+      if (node.disconnectedAt !== undefined && now - node.disconnectedAt >= maxAgeMs) {
+        this.nodes.delete(id);
+        gone.push(id);
+      }
+    }
+    return gone;
   }
 
   addBlock(nodeId: string, blockData: BlockData, callback?: Callback): void {

@@ -16,6 +16,7 @@ interface FeedNode {
   id: string;
   block: number;
   peers: number;
+  stats?: { active?: boolean };
   latitude: number | null;
   longitude: number | null;
   geo: { city?: string; country?: string } | null;
@@ -248,6 +249,30 @@ test("the dashboard feed never carries a reporter's secret or address", async ()
   assert.ok(!seen.includes(SECRETS[0]), "the reporter's secret reached a dashboard");
   assert.ok(!seen.includes(address), "the reporter's address reached a dashboard");
   dashboard.close();
+});
+
+test('a reporter that disconnects is shown as inactive', async () => {
+  const node = await reporter('test-node-away', SECRETS[0]);
+  await node.next((message) => message.emit?.[0] === 'ready');
+  node.send('block', { id: 'test-node-away', block: block(HEIGHT) });
+  await waitForNode('test-node-away', (n) => n.block === HEIGHT && n.stats?.active === true);
+  node.close();
+  await waitForNode('test-node-away', (n) => n.stats?.active === false);
+});
+
+test('a reporter that reconnects before its old socket closes stays active', async () => {
+  // A reporter that lost its connection logs in on a new socket; the server may see the old
+  // socket close only afterwards. That close must not mark the node away.
+  const first = await reporter('test-node-moved', SECRETS[0]);
+  await first.next((message) => message.emit?.[0] === 'ready');
+  const second = await reporter('test-node-moved', SECRETS[0]);
+  await second.next((message) => message.emit?.[0] === 'ready');
+  first.close();
+  assert.equal(await first.closedWithin(5_000), true);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const listed = (await feed()).find((n) => n.id === 'test-node-moved');
+  assert.equal(listed?.stats?.active, true);
+  second.close();
 });
 
 test('a reporter with a wrong secret is disconnected and never listed', async () => {

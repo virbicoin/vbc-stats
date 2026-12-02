@@ -407,6 +407,8 @@ function serializeNode(node: NodeData) {
     name: node.info?.name || node.id,
     type: node.info?.type || node.info?.client || 'unknown',
     info,
+    // The page greys out a node whose reporter has gone (Nodes.tsx reads stats.active)
+    stats: { active: node.stats?.active !== false },
     geo: node.geo || null,
     latitude: node.latitude || null,
     longitude: node.longitude || null,
@@ -499,6 +501,27 @@ function calculateStats(allNodes: NodeData[]) {
     },
   };
 }
+
+// A reporter's socket closed. A reporter that reconnects logs in on its new socket
+// before the old one is closed, so only the socket that owns the node marks it away.
+function markAway(spark: any): void {
+  const node = spark?.nodeId ? Nodes.getNode({ id: spark.nodeId }) : undefined;
+  if (!node || node.spark !== spark.id) return;
+  Nodes.inactive(node.id, (err, info) => {
+    if (!err && info) clientPrimus.write({ action: 'inactive', data: { id: info.id } });
+  });
+}
+
+// A node whose reporter has been away for 30 minutes leaves the list (until then the
+// page shows it greyed out). Removed nodes drop off the pages with the next block's
+// node list. 30 minutes leaves the outside monitoring, which flags a node about 6
+// minutes behind the others on two runs 5 minutes apart, time to report a reporter
+// that stopped before its entry disappears.
+const NODE_GONE_AFTER_MS = 30 * 60 * 1000;
+setInterval(() => {
+  const gone = Nodes.removeGone(NODE_GONE_AFTER_MS);
+  if (gone.length) console.log('Removed nodes away for 30 minutes:', gone.join(', '));
+}, 60 * 1000).unref();
 
 // Update nodes and send data to all connected clients
 setInterval(() => {
@@ -595,13 +618,7 @@ apiPrimus.on('connection', (spark: any) => {
 
   spark.on('disconnect', () => {
     console.log('API connection disconnected:', spark.address.ip);
-    if (spark.auth && spark.nodeId) {
-      Nodes.inactive(spark.nodeId, (err, info) => {
-        if (!err && info) {
-          clientPrimus.write({ action: 'inactive', data: { id: info.id } });
-        }
-      });
-    }
+    if (spark.auth) markAway(spark);
   });
 
   spark.on('hello', (data: any) => {
@@ -1037,15 +1054,7 @@ apiPrimus.on('connection', (spark: any) => {
     }
   });
 
-  spark.on('end', () => {
-    if (spark.nodeId) {
-      Nodes.inactive(spark.nodeId, (err, info) => {
-        if (!err && info) {
-          clientPrimus.write({ action: 'inactive', data: { id: info.id } });
-        }
-      });
-    }
-  });
+  spark.on('end', () => markAway(spark));
 });
 
 // Handle client connections

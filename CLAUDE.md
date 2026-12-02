@@ -52,7 +52,8 @@ vbc-stats/
 ├── server.ts                   # 統合サーバー（Express + Vite/static + Primus）
 ├── test/
 │   ├── server.test.ts          # server.ts を起動して /api と /primus で確かめる（npm test）
-│   └── geo.test.ts             # lib/geo.ts（位置ヘッダーの読み取り）
+│   ├── geo.test.ts             # lib/geo.ts（位置ヘッダーの読み取り）
+│   └── collection.test.ts      # lib/collection.ts（切れたノードを外すまでの時間）
 ├── vite.config.ts              # Vite 設定（client build → dist/、@ エイリアス）
 ├── public/                     # 静的ファイル
 ├── tsconfig.json               # 型チェック設定（src + server.ts + lib、paths: @/* → ./src/*）
@@ -237,6 +238,15 @@ useEffect(() => {
 - 画面は、ブロックのたびの一斉送信（`action: 'block'`、全ノードと位置）と `init` で、サーバーの位置を優先する（`addCoordinatesToNodes()`）。以前は一度覚えた座標を使い続けていたので、開いたままの画面ではノードが動かなかった
 - 毎秒の一斉送信（`setInterval` の `action: 'update'`）は `spark.readyState !== 1` で全部飛ばされていて、どの画面にも届いていない（Primus の OPEN は 3）。位置はブロックの一斉送信で届くので、そちらには頼らない
 - テスト: `test/geo.test.ts`（ヘッダーの読み取り、欠けた値・範囲外、UTF-8 の都市名）と `test/server.test.ts`（位置ヘッダー付きでつないだ報告役が、その位置でフィードに載る。Node の WebSocket は `{ headers }` を第 2 引数に取れる）
+
+### 12. 報告役が切れたノードは灰色で表示し、30 分で一覧から外す
+
+2026-12-02 まで、サーバーは一度ログインしたノードを、再起動するまで一覧に残していた。一覧（`serializeNode()`）に `stats` を入れていなかったので、切れたノードも画面ではつながっているように見えた（`Nodes.tsx` は `stats.active` が false なら灰色にする作りだった）。ホストの役割やクライアントを替えるたびに、古い登録が残った。
+
+- 一覧に `stats.active` を入れる（切れたノードは灰色）。報告役が切れてから 30 分（`NODE_GONE_AFTER_MS`）戻らないノードは、`Nodes.removeGone()` が 1 分ごとに一覧から外す。画面からは、次のブロックの一斉送信（全ノードの一覧）で消える。それまでにログインし直せば、そのまま残る（`add()` が `disconnectedAt` を消す）
+- 30 分なのは、外の監視（vbc-monitor。中央値から約 6 分遅れたノードを、5 分おきの 2 回で異常にする）が先に「遅れ」を知らせ、消えたときに「消えました」と知らせられるようにするため。短くすると、止まった報告役が通知なしに消える
+- 報告役は、新しい接続でログインしてから古い接続が閉じることがある。古い接続が閉じてもノードを「切れた」にしない（`markAway()` は、そのノードを持っている接続（`node.spark`）のときだけ印を付ける）
+- テスト: `test/collection.test.ts`（外すまでの時間、ログインし直したら残る、最初に切れた時刻から数える）、`test/server.test.ts`（切れたら inactive、つなぎ直しは active のまま。持ち主の確認を外すと失敗することを確かめた）
 
 ## コードスタイルガイドライン
 
