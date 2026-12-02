@@ -67,6 +67,8 @@ function connect(path: string, headers: Record<string, string> = {}) {
   return {
     opened,
     isClosed: () => closed,
+    /** Every JSON message received so far. */
+    messages: () => received,
     send: (event: string, data: unknown) => ws.send(JSON.stringify({ emit: [event, data] })),
     close: () => ws.close(),
     /** The first received message that matches, waiting up to `ms` for it. */
@@ -220,6 +222,32 @@ test('a reporter is placed where Cloudflare locates it', async () => {
   assert.equal(listed.geo?.country, 'JP');
   assert.deepEqual([listed.latitude, listed.longitude], [34.69379, 135.50107]);
   node.close();
+});
+
+test("the dashboard feed never carries a reporter's secret or address", async () => {
+  // Until 2026-12-02 the per-node messages (pending, update, inactive) sent the stored node,
+  // secret and address included, and every node's info carried its address.
+  const address = '198.51.100.23';
+  const dashboard = connect('/primus');
+  await dashboard.opened;
+  const node = await reporter('test-node-private', SECRETS[0], { 'cf-connecting-ip': address });
+  await node.next((message) => message.emit?.[0] === 'ready');
+  const byId = (action: string) => (message: Message) =>
+    message.action === action &&
+    (message.data as { id?: string } | undefined)?.id === 'test-node-private';
+  node.send('pending', { id: 'test-node-private', stats: { pending: 3 } });
+  node.send('update', { id: 'test-node-private', stats: { active: true, peers: 5 } });
+  node.send('block', { id: 'test-node-private', block: block(HEIGHT) });
+  const pending = await dashboard.next(byId('pending'));
+  assert.deepEqual(pending.data, { id: 'test-node-private', pending: 3 });
+  await dashboard.next(byId('update'));
+  node.close();
+  await dashboard.next(byId('inactive'));
+  const seen = JSON.stringify(dashboard.messages()) + JSON.stringify(await feed());
+  assert.ok(seen.includes('test-node-private'), 'the node was not in the feed at all');
+  assert.ok(!seen.includes(SECRETS[0]), "the reporter's secret reached a dashboard");
+  assert.ok(!seen.includes(address), "the reporter's address reached a dashboard");
+  dashboard.close();
 });
 
 test('a reporter with a wrong secret is disconnected and never listed', async () => {

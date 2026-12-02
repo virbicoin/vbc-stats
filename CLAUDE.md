@@ -283,6 +283,7 @@ export default function ComponentName(): React.ReactNode {
 5. **接続レート制限**: API接続数を制限（C_LIMIT=5/30秒）
 6. **BAN機能**: `banned`リストでIPベースのブロック対応
 7. **認証チェック**: 全てのAPIイベントハンドラで`spark.auth`を確認
+8. **ダッシュボードに出すのは `serializeNode()` の形だけ**（2026-12-02）: それまでノード 1 台ごとの通知（`pending`・`update`・`inactive`）は保存しているノードをそのまま送っていて、報告役の共有シークレット（`secret`）・アドレス（`ip`）・接続 ID が、公開のフィード（`wss://stats.virbicoin.com/primus/`）を見る誰にでも届いていた。`info.ip` も全ノードの一覧に載っていた。今は、ログインの直後に `secret` を捨て、アドレスはサーバーの中（`node.ip`）だけに置き、通知は画面が読む項目だけ（`pending` は `{ id, pending }`、`update` は `{ id, stats }`、`inactive` は `{ id }`）。新しい通知を足すときも保存しているノードを送らない。テスト: `test/server.test.ts`（シークレットとアドレスがどの通知にも出ない。古いコードでは失敗することを確かめた）
 
 ### 既知の事項
 

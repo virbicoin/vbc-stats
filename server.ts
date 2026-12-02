@@ -99,8 +99,9 @@ function setGeo(node: NodeData, ip: string, cloudflare: GeoData | null = null): 
     cleanIp = ip.substr(7);
   }
 
+  // The address stays on the server (node.ip, set at login). `info` goes to every
+  // dashboard, so the address is not put there.
   if (!node.info) node.info = {};
-  node.info.ip = cleanIp;
 
   const override = geoOverrideFor(node);
   if (override) {
@@ -395,13 +396,17 @@ function calculateNodeBlockTime(node: NodeData): number {
   return Math.max(0, secondsAgo);
 }
 
-// Helper to serialize node data for client
+// A node as every dashboard sees it. Only this shape leaves the server: until
+// 2026-12-02 the per-node messages sent the stored node itself, which carried the
+// reporter's shared secret, its address and its socket id. Node addresses are not
+// sent (a reporter may also put one in its own info).
 function serializeNode(node: NodeData) {
+  const { ip: _ip, ...info } = (node.info || {}) as Record<string, unknown>;
   return {
     id: node.id,
     name: node.info?.name || node.id,
     type: node.info?.type || node.info?.client || 'unknown',
-    info: node.info || {},
+    info,
     geo: node.geo || null,
     latitude: node.latitude || null,
     longitude: node.longitude || null,
@@ -593,7 +598,7 @@ apiPrimus.on('connection', (spark: any) => {
     if (spark.auth && spark.nodeId) {
       Nodes.inactive(spark.nodeId, (err, info) => {
         if (!err && info) {
-          clientPrimus.write({ action: 'inactive', data: info });
+          clientPrimus.write({ action: 'inactive', data: { id: info.id } });
         }
       });
     }
@@ -620,6 +625,8 @@ apiPrimus.on('connection', (spark: any) => {
 
     spark.auth = true;
     spark.nodeId = data.id;
+    // The secret only authenticates the login; the stored node must not keep it.
+    delete data.secret;
     data.ip = clientIP;
     data.spark = spark.id;
     data.latency = spark.latency || 0;
@@ -698,8 +705,9 @@ apiPrimus.on('connection', (spark: any) => {
     Nodes.update(spark.nodeId, data, (err, info) => {
       if (!err && info) {
         console.log('Update processed, broadcasting:', info.id);
+        // The page reads id and stats here; never send the stored node (see serializeNode)
         clientPrimus.forEach((clientSpark: any) => {
-          clientSpark.write({ action: 'update', data: info });
+          clientSpark.write({ action: 'update', data: { id: info.id, stats: info.stats } });
         });
       } else if (err) {
         console.error('Update error:', err);
@@ -917,8 +925,10 @@ apiPrimus.on('connection', (spark: any) => {
     Nodes.updatePending(spark.nodeId, data.stats || data, (err, info) => {
       if (!err && info) {
         console.log('Pending processed, broadcasting:', info.id);
+        // The page reads id and pending here; never send the stored node (see serializeNode)
+        const pending = { id: info.id, pending: info.stats?.pending ?? 0 };
         clientPrimus.forEach((clientSpark: any) => {
-          clientSpark.write({ action: 'pending', data: info });
+          clientSpark.write({ action: 'pending', data: pending });
         });
       } else if (err) {
         console.error('Pending error:', err);
@@ -1031,7 +1041,7 @@ apiPrimus.on('connection', (spark: any) => {
     if (spark.nodeId) {
       Nodes.inactive(spark.nodeId, (err, info) => {
         if (!err && info) {
-          clientPrimus.write({ action: 'inactive', data: info });
+          clientPrimus.write({ action: 'inactive', data: { id: info.id } });
         }
       });
     }
