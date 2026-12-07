@@ -186,6 +186,20 @@ after(async () => {
   if (server.exitCode === null) await once(server, 'exit');
 });
 
+test('/geoip answers its own page only: no CORS headers for another origin', async () => {
+  const http = base.replace(/^ws:/, 'http:');
+  const answer = await fetch(`${http}/geoip?ip=999.1.1.1`, {
+    headers: { Origin: 'https://other.example' },
+  });
+  assert.equal(answer.status, 400); // the route still answers: the address is invalid
+  assert.equal(answer.headers.get('access-control-allow-origin'), null);
+  const preflight = await fetch(`${http}/geoip`, {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://other.example', 'Access-Control-Request-Method': 'GET' },
+  });
+  assert.equal(preflight.headers.get('access-control-allow-origin'), null);
+});
+
 test('a reporter with the shared secret is listed with its block and peers', async () => {
   const node = await reporter('test-node-1', SECRETS[0]);
   await node.next((message) => message.emit?.[0] === 'ready');

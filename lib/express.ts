@@ -1,13 +1,11 @@
 import express from 'express';
-import cors from 'cors';
-import bodyParser from 'body-parser';
 import { geoipHandler } from './routes/geoip.js';
 
 const app = express();
 
-app.use(cors());
-app.use(bodyParser.json());
-app.use(bodyParser.urlencoded({ extended: true }));
+// No CORS headers and no body parsers. The only browser that calls these routes is the dashboard,
+// from its own origin, and no route reads a request body. Until 2026-12-08 `cors()` let any web
+// page call /geoip from its visitors' browsers.
 app.use(express.static('public'));
 
 // GeoIP lookup endpoint (migrated from the former Next.js /api/geoip route).

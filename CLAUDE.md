@@ -89,7 +89,7 @@ npm test
 
 ### Git フック（pre-push）
 
-`npm install` 時に `prepare` スクリプトが `core.hooksPath` を `.githooks` に設定します。`git push` の前に [.githooks/pre-push](.githooks/pre-push) が自動で `npm run check` と `npm test` を実行し、失敗すると push が中止されます（CI と同一のチェック）。
+`npm install` 時に `prepare` スクリプトが `core.hooksPath` を `.githooks` に設定します。`git push` の前に [.githooks/pre-push](.githooks/pre-push) が自動で `npm run check` と `npm test` を実行し、失敗すると push が中止されます（CI と同じチェック。CI はそのあと `npm run build` も流す。2026-12-08 から）。
 
 ```bash
 # 失敗時の自動修正
@@ -305,10 +305,11 @@ export default function ComponentName(): React.ReactNode {
 7. **認証チェック**: 全てのAPIイベントハンドラで`spark.auth`を確認
 8. **ダッシュボードに出すのは `serializeNode()` の形だけ**（2026-12-02）: それまでノード 1 台ごとの通知（`pending`・`update`・`inactive`）は保存しているノードをそのまま送っていて、報告役の共有シークレット（`secret`）・アドレス（`ip`）・接続 ID が、公開のフィード（`wss://stats.virbicoin.com/primus/`）を見る誰にでも届いていた。`info.ip` も全ノードの一覧に載っていた。今は、ログインの直後に `secret` を捨て、アドレスはサーバーの中（`node.ip`）だけに置き、通知は画面が読む項目だけ（`pending` は `{ id, pending }`、`update` は `{ id, stats }`、`inactive` は `{ id }`）。新しい通知を足すときも保存しているノードを送らない。テスト: `test/server.test.ts`（シークレットとアドレスがどの通知にも出ない。古いコードでは失敗することを確かめた）
 
+9. **CORS ヘッダーを付けない**（2026-12-08）: それまで `lib/express.ts` が `cors()` で全オリジンに開いていて、どの Web ページからでも訪問者のブラウザーに `/geoip` を呼ばせられた。HTTP の経路を呼ぶブラウザーは同じオリジンのこのダッシュボードだけで（外の監視はサーバーからの取得で CORS と関係ない）、本文を読む経路もないので、`cors` と `body-parser`（と型定義）を依存ごと外した。WebSocket（Primus）は CORS と関係ない。テスト: `test/server.test.ts`（別のオリジンからの `/geoip` とプリフライトに `Access-Control-Allow-Origin` が付かない。古いコードでは `*` が付いて失敗することを確かめた）
+
 ### 既知の事項
 
-1. **CORS**: Express側がワイドオープン（`cors()`）。API は `/geoip` のみと限定的だが、必要に応じてオリジン制限を検討
-2. **X-Forwarded-For**: プロキシ経由のIP取得時にスプーフィング可能性あり
+1. **X-Forwarded-For**: プロキシ経由のIP取得時にスプーフィング可能性あり
 
 ## テスト
 

@@ -49,9 +49,7 @@
   "dependencies": {
     "@heroicons/react": "^2.2.0",
     "@tailwindcss/postcss": "^4.3.0",
-    "body-parser": "^2.2.2",
     "chalk": "^5.6.2",
-    "cors": "^2.8.6",
     "d3": "^7.9.0",
     "debug": "^4.4.3",
     "express": "^5.2.1",
@@ -73,8 +71,6 @@
   },
   "devDependencies": {
     "@eslint-react/eslint-plugin": "^5.8.12",
-    "@types/body-parser": "^1.19.6",
-    "@types/cors": "^2.8.19",
     "@types/d3": "^7.4.3",
     "@types/debug": "^4.1.13",
     "@types/express": "^5.0.6",
