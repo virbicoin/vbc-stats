@@ -338,26 +338,29 @@ const Map: React.FC<MapProps> = ({ nodes }) => {
         style={{ minHeight: '400px' }}
       />
 
-      {/* Node count overlay */}
-      <div className="absolute top-4 left-4 z-[500] rounded-lg border border-gray-700 bg-gray-900/90 px-3 py-2 backdrop-blur-sm">
-        <div className="text-sm text-gray-300">
-          <span className="text-cyan-400">{nodes.length}</span> nodes connected
-        </div>
-        <div className="mt-1 text-xs text-gray-400">
-          {geolocatedCount} geolocated · {uniqueLocationCount} locations
-        </div>
-      </div>
-
-      {/* Legend */}
-      <div className="absolute top-4 right-4 z-[500] rounded-lg border border-gray-700 bg-gray-900/90 px-3 py-2 backdrop-blur-sm">
-        <div className="space-y-1 text-xs text-gray-300">
-          <div className="flex items-center gap-2">
-            <div className="h-3 w-3 rounded-full border border-gray-700 bg-yellow-500"></div>
-            <span>Mining Node</span>
+      {/* Node count (top left) and legend (top right). One row that wraps: on a narrow map the
+          legend moves under the count instead of covering it. The row lets clicks through to the
+          map; the two boxes do not. */}
+      <div className="pointer-events-none absolute top-4 right-4 left-4 z-[500] flex flex-wrap items-start justify-between gap-2">
+        <div className="pointer-events-auto rounded-lg border border-gray-700 bg-gray-900/90 px-3 py-2 backdrop-blur-sm">
+          <div className="text-sm text-gray-300">
+            <span className="text-cyan-400">{nodes.length}</span> nodes connected
           </div>
-          <div className="flex items-center gap-2">
-            <div className="h-2 w-2 rounded-full border border-gray-700 bg-cyan-400"></div>
-            <span>Regular Node</span>
+          <div className="mt-1 text-xs text-gray-400">
+            {geolocatedCount} geolocated · {uniqueLocationCount} locations
+          </div>
+        </div>
+
+        <div className="pointer-events-auto rounded-lg border border-gray-700 bg-gray-900/90 px-3 py-2 backdrop-blur-sm">
+          <div className="space-y-1 text-xs text-gray-300">
+            <div className="flex items-center gap-2">
+              <div className="h-3 w-3 rounded-full border border-gray-700 bg-yellow-500"></div>
+              <span>Mining Node</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="h-2 w-2 rounded-full border border-gray-700 bg-cyan-400"></div>
+              <span>Regular Node</span>
+            </div>
           </div>
         </div>
       </div>

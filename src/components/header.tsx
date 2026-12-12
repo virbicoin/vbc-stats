@@ -6,7 +6,7 @@ export default function Header() {
       <nav className="container-full mx-auto flex h-16 items-center justify-between px-4 sm:px-6 lg:px-8">
         <a
           href="/"
-          className="nav-link group flex items-center gap-3 text-xl font-bold text-white transition-all duration-200 hover:text-blue-300"
+          className="nav-link group flex items-center gap-2 text-lg font-bold whitespace-nowrap text-white transition-all duration-200 hover:text-blue-300 sm:gap-3 sm:text-xl"
         >
           <div className="relative">
             <div className="absolute inset-0 rounded-lg bg-blue-500/20 blur-md transition-all duration-200 group-hover:bg-blue-500/30" />
@@ -20,8 +20,10 @@ export default function Header() {
           </div>
           <span className="tracking-tight">VirBiCoin Stats</span>
         </a>
+        {/* Narrow screens: icons only (the name shows on hover), and no Dashboard link, since
+            the logo already leads there. */}
         <ul className="flex items-center space-x-1">
-          <li>
+          <li className="hidden sm:block">
             <a
               href="/"
               className="nav-link flex items-center gap-2 rounded-lg px-4 py-2 text-gray-300 transition-all duration-200 hover:bg-blue-500/10 hover:text-blue-400"
@@ -33,10 +35,12 @@ export default function Header() {
           <li>
             <a
               href="https://explorer.virbicoin.com/"
-              className="nav-link flex items-center gap-2 rounded-lg px-4 py-2 text-gray-300 transition-all duration-200 hover:bg-blue-500/10 hover:text-blue-400"
+              title="Block Explorer"
+              aria-label="Block Explorer"
+              className="nav-link flex items-center gap-2 rounded-lg px-2 py-2 text-gray-300 transition-all duration-200 hover:bg-blue-500/10 hover:text-blue-400 sm:px-4"
             >
               <MagnifyingGlassIcon className="h-5 w-5" />
-              <span className="font-medium">Block Explorer</span>
+              <span className="hidden font-medium sm:inline">Block Explorer</span>
             </a>
           </li>
           <li>
@@ -44,7 +48,9 @@ export default function Header() {
               href="https://pool.virbicoin.com/"
               rel="noopener noreferrer"
               target="_blank"
-              className="nav-link flex items-center gap-2 rounded-lg px-4 py-2 text-gray-300 transition-all duration-200 hover:bg-blue-500/10 hover:text-blue-400"
+              title="Mining Pool"
+              aria-label="Mining Pool"
+              className="nav-link flex items-center gap-2 rounded-lg px-2 py-2 text-gray-300 transition-all duration-200 hover:bg-blue-500/10 hover:text-blue-400 sm:px-4"
             >
               <svg
                 className="h-5 w-5"

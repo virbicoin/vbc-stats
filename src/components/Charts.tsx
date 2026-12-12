@@ -283,14 +283,16 @@ const Charts: React.FC<ChartsProps> = ({ history, nodes = [] }) => {
   const first = history?.height[0];
   const last = history?.height[history.height.length - 1];
 
+  // One column on phones, two on tablets, four from 1024 px (below that, four columns squeezed
+  // each chart under its 100 px minimum and the page scrolled sideways).
   return (
-    <div className="grid grid-cols-4 gap-6">
+    <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
       {CHARTS.map((chart) => (
         <ChartCard key={chart.key} chart={chart} data={data} first={first} last={last} />
       ))}
 
-      {/* Network Map - bottom right, spans 2 columns */}
-      <div className="relative col-span-2 h-64 rounded-lg border border-[#1e3a5f] bg-[#0d1421] p-6">
+      {/* Network Map - bottom right, spans 2 columns (the whole row on tablets) */}
+      <div className="relative h-64 rounded-lg border border-[#1e3a5f] bg-[#0d1421] p-6 sm:col-span-2">
         <h3 className="relative z-10 mb-4 text-lg font-semibold text-white">Network Map</h3>
         <div className="absolute inset-6 overflow-hidden rounded bg-[#0d1421]">
           <Suspense fallback={MapLoading}>
