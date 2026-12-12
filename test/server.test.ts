@@ -300,6 +300,45 @@ test('a reporter with a wrong secret is disconnected and never listed', async ()
   assert.doesNotMatch(output, /not-the-secret/, 'the secret it sent must not be logged');
 });
 
+test('events without a body, or from a socket that never said hello, do not stop the server', async () => {
+  // Before 2026-12-12 any one of these, sent by anyone to /api, threw inside the event and the
+  // process exited: a bare event reached `JSON.stringify(undefined).substring`, a null hello `null.id`.
+  const stranger = connect('/api');
+  await stranger.opened;
+  for (const event of [
+    'hello',
+    'update',
+    'block',
+    'pending',
+    'stats',
+    'history',
+    'node-ping',
+    'latency',
+  ]) {
+    stranger.send(event, undefined);
+    stranger.send(event, null);
+  }
+  // a block from a socket that has not said hello does not count
+  stranger.send('block', { id: 'stranger', block: block(HEIGHT + 50) });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(server.exitCode, null, `server.ts exited:\n${output.slice(-2000)}`);
+  stranger.close();
+
+  // a reporter that has said hello: its empty events are dropped too, its next real block counts
+  const node = await reporter('test-node-empty', SECRETS[0]);
+  await node.next((message) => message.emit?.[0] === 'ready');
+  for (const event of ['update', 'block', 'pending', 'stats', 'node-ping', 'latency']) {
+    node.send(event, undefined);
+    node.send(event, null);
+  }
+  node.send('block', { id: 'test-node-empty', block: block(HEIGHT) });
+  const listed = await waitForNode('test-node-empty', (n) => n.block === HEIGHT);
+  assert.equal(listed.block, HEIGHT);
+  assert.equal(server.exitCode, null);
+  assert.doesNotMatch(output, /API BLOCK received from undefined/);
+  node.close();
+});
+
 test('a height far ahead of every other node is dropped, the next real block is kept', async () => {
   const node = await reporter('test-node-3', SECRETS[0]);
   await node.next((message) => message.emit?.[0] === 'ready');

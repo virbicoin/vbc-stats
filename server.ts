@@ -572,6 +572,11 @@ function scheduleCharts(): void {
 // reporter was bounced before it could authenticate (stale heads everywhere).
 const C_LIMIT = 200;
 
+// Every reporter event carries an object. Anything else (a bare `{"emit":["block"]}`, a null) is
+// dropped before it is read: reading a field of it threw inside the event, and nothing catches an
+// error there, so one such message from anyone stopped the whole server.
+const isMessage = (data: unknown): boolean => typeof data === 'object' && data !== null;
+
 // Reporters that connect but never send `hello` (half-open / churning sockets)
 // would otherwise linger and crowd out the cap. Close anything that hasn't
 // authenticated within this window.
@@ -622,6 +627,7 @@ apiPrimus.on('connection', (spark: any) => {
   });
 
   spark.on('hello', (data: any) => {
+    if (!isMessage(data)) return;
     console.log('API CON Hello', data.id);
     // Resolve the IP from trusted headers so the ban list cannot be side-stepped
     // by forging X-Forwarded-For.
@@ -712,13 +718,13 @@ apiPrimus.on('connection', (spark: any) => {
   });
 
   spark.on('update', (data: any) => {
+    if (!spark.auth || !isMessage(data)) return;
     console.log(
       'API UPDATE received from',
       spark.nodeId,
       ':',
       JSON.stringify(data).substring(0, 200)
     );
-    if (!spark.auth) return;
     Nodes.update(spark.nodeId, data, (err, info) => {
       if (!err && info) {
         console.log('Update processed, broadcasting:', info.id);
@@ -733,6 +739,9 @@ apiPrimus.on('connection', (spark: any) => {
   });
 
   spark.on('block', (data: any) => {
+    // Only a reporter that has said hello may add blocks: the propagation bookkeeping below
+    // feeds the shared block history (the average block time), so it waits for the check too.
+    if (!spark.auth || !isMessage(data)) return;
     const blockReceiveTime = Date.now();
     console.log(
       'API BLOCK received from',
@@ -891,7 +900,6 @@ apiPrimus.on('connection', (spark: any) => {
       }
     }
 
-    if (!spark.auth) return;
     Nodes.addBlock(spark.nodeId, data.block || data, (err, info) => {
       if (!err && info) {
         console.log('Block processed, broadcasting:', info.id);
@@ -926,13 +934,13 @@ apiPrimus.on('connection', (spark: any) => {
   });
 
   spark.on('pending', (data: any) => {
+    if (!spark.auth || !isMessage(data)) return;
     console.log(
       'API PENDING received from',
       spark.nodeId,
       ':',
       JSON.stringify(data).substring(0, 100)
     );
-    if (!spark.auth) return;
     Nodes.updatePending(spark.nodeId, data.stats || data, (err, info) => {
       if (!err && info) {
         console.log('Pending processed, broadcasting:', info.id);
@@ -948,13 +956,13 @@ apiPrimus.on('connection', (spark: any) => {
   });
 
   spark.on('stats', (data: any) => {
+    if (!spark.auth || !isMessage(data)) return;
     console.log(
       'API STATS received from',
       spark.nodeId,
       ':',
       JSON.stringify(data).substring(0, 200)
     );
-    if (!spark.auth) return;
 
     const statsData = data.stats || data;
     if (statsData.latency && typeof statsData.latency === 'number' && statsData.latency > 0) {
@@ -993,7 +1001,7 @@ apiPrimus.on('connection', (spark: any) => {
   });
 
   spark.on('node-ping', (data: any) => {
-    if (!spark.auth) return;
+    if (!spark.auth || !isMessage(data)) return;
     console.log('API PIN Ping from:', data.id || spark.nodeId, 'clientTime:', data.clientTime);
     spark.emit('node-pong', {
       clientTime: data.clientTime,
@@ -1017,7 +1025,7 @@ apiPrimus.on('connection', (spark: any) => {
   });
 
   spark.on('latency', (data: any) => {
-    if (!spark.auth) return;
+    if (!spark.auth || !isMessage(data)) return;
 
     const nodeId = data.id || spark.nodeId;
     let latencyValue = 0;
