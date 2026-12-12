@@ -93,9 +93,71 @@ type SortField =
   | 'uptime';
 type SortDirection = 'asc' | 'desc';
 
+// The columns each screen width shows (Tailwind breakpoints), so that the table fits without
+// scrolling sideways: below 640 px only the pin, the name and the last block. Every value is
+// also in the name's hover card (a tap opens it on phones).
+const COL = {
+  latency: 'hidden sm:table-cell',
+  peers: 'hidden sm:table-cell',
+  blockTime: 'hidden sm:table-cell',
+  type: 'hidden md:table-cell',
+  mining: 'hidden lg:table-cell',
+  propagation: 'hidden lg:table-cell',
+  uptime: 'hidden lg:table-cell',
+  pending: 'hidden xl:table-cell',
+  hash: 'hidden xl:table-cell',
+  avgPropagation: 'hidden xl:table-cell',
+  difficulty: 'hidden 2xl:table-cell',
+  transactions: 'hidden 2xl:table-cell',
+  uncles: 'hidden 2xl:table-cell',
+} as const;
+
+// Reporters send counts as numbers, { value } objects, arrays or strings.
+const countOf = (value: unknown): number => {
+  if (Array.isArray(value)) return value.length;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string') {
+    const n = parseInt(value, 10);
+    return isNaN(n) ? 0 : n;
+  }
+  if (value !== null && typeof value === 'object' && 'value' in value) {
+    return countOf((value as { value: unknown }).value);
+  }
+  return 0;
+};
+
 const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
   const [pinnedNodes, setPinnedNodes] = useState<Set<string | number>>(() => new Set());
-  const [hoveredNode, setHoveredNode] = useState<{ node: Node; x: number; y: number } | null>(null);
+  const [hoveredNode, setHoveredNode] = useState<{
+    node: Node;
+    x: number;
+    y: number;
+    bottom: number;
+    tapped: boolean;
+  } | null>(null);
+  const showCard = (el: HTMLElement, node: Node, tapped: boolean) => {
+    const rect = el.getBoundingClientRect();
+    setHoveredNode({ node, x: rect.left, y: rect.top, bottom: rect.bottom, tapped });
+  };
+
+  // A card opened by a tap (or click) closes when a finger touches anything but a node name, or
+  // on scroll (it is fixed to where the name was). A hover card closes when the mouse leaves.
+  const tappedOpen = hoveredNode?.tapped === true;
+  useEffect(() => {
+    if (!tappedOpen) return;
+    const closeOnTouch = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') return;
+      if (e.target instanceof Element && e.target.closest('[data-node-name]')) return;
+      setHoveredNode(null);
+    };
+    const close = () => setHoveredNode(null);
+    document.addEventListener('pointerdown', closeOnTouch);
+    window.addEventListener('scroll', close, { passive: true });
+    return () => {
+      document.removeEventListener('pointerdown', closeOnTouch);
+      window.removeEventListener('scroll', close);
+    };
+  }, [tappedOpen]);
 
   // Initialize sort state from localStorage or default values
   const [sortField, setSortField] = useState<SortField | null>(() => {
@@ -727,7 +789,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
   };
 
   return (
-    <div className="rounded-lg border border-[#1e3a5f] bg-[#0d1421] p-6 text-white">
+    <div className="rounded-lg border border-[#1e3a5f] bg-[#0d1421] p-4 text-white sm:p-6">
       <h2 className="mb-4 text-xl font-bold">Nodes</h2>
 
       <div className="overflow-x-auto">
@@ -735,7 +797,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
           <thead>
             <tr className="border-b border-[#1e3a5f] text-gray-400">
               <th className="w-8 p-2 text-left">📌</th>
-              <th className="w-36 p-2 text-left">
+              <th className="p-2 text-left sm:w-36">
                 <button
                   onClick={() => handleSort('name')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -744,7 +806,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('name')}
                 </button>
               </th>
-              <th className="w-40 p-2 text-left">
+              <th className={`${COL.type} w-40 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('type')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -753,7 +815,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('type')}
                 </button>
               </th>
-              <th className="w-20 p-2 text-left">
+              <th className={`${COL.latency} w-20 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('latency')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -762,7 +824,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('latency')}
                 </button>
               </th>
-              <th className="w-16 p-2 text-left">
+              <th className={`${COL.mining} w-16 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('mining')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -771,7 +833,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('mining')}
                 </button>
               </th>
-              <th className="w-16 p-2 text-left">
+              <th className={`${COL.peers} w-16 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('peers')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -780,7 +842,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('peers')}
                 </button>
               </th>
-              <th className="w-20 p-2 text-left">
+              <th className={`${COL.pending} w-20 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('pending')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -798,7 +860,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('block')}
                 </button>
               </th>
-              <th className="w-20 p-2 text-left">
+              <th className={`${COL.hash} w-20 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('hash')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -807,7 +869,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('hash')}
                 </button>
               </th>
-              <th className="w-24 p-2 text-left">
+              <th className={`${COL.difficulty} w-24 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('difficulty')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -816,7 +878,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('difficulty')}
                 </button>
               </th>
-              <th className="w-16 p-2 text-left">
+              <th className={`${COL.transactions} w-16 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('transactions')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -825,7 +887,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('transactions')}
                 </button>
               </th>
-              <th className="w-16 p-2 text-left">
+              <th className={`${COL.uncles} w-16 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('uncles')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -834,7 +896,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('uncles')}
                 </button>
               </th>
-              <th className="w-24 p-2 text-left">
+              <th className={`${COL.blockTime} w-24 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('blockTime')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -843,7 +905,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('blockTime')}
                 </button>
               </th>
-              <th className="w-24 p-2 text-left">
+              <th className={`${COL.propagation} w-24 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('propagation')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -852,7 +914,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('propagation')}
                 </button>
               </th>
-              <th className="w-24 p-2 text-left">
+              <th className={`${COL.avgPropagation} w-24 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('avgPropagation')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -861,7 +923,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                   {renderSortIndicator('avgPropagation')}
                 </button>
               </th>
-              <th className="w-16 p-2 text-left">
+              <th className={`${COL.uptime} w-16 p-2 text-left`}>
                 <button
                   onClick={() => handleSort('uptime')}
                   className="flex cursor-pointer items-center transition-colors hover:text-blue-400"
@@ -898,18 +960,24 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                     </button>
                   </td>
                   <td className="p-2">
+                    {/* The card has every column. The mouse opens it by hovering; a tap opens it
+                        on touch screens (pointer events: after a tap, browsers also send mouse
+                        events, including a mouseleave that would close it at once). */}
                     <div
+                      data-node-name
                       className="cursor-pointer font-medium transition-colors hover:text-cyan-400"
-                      onMouseEnter={(e) => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        setHoveredNode({ node, x: rect.left, y: rect.top });
+                      onPointerEnter={(e) => {
+                        if (e.pointerType === 'mouse') showCard(e.currentTarget, node, false);
                       }}
-                      onMouseLeave={() => setHoveredNode(null)}
+                      onPointerLeave={(e) => {
+                        if (e.pointerType === 'mouse') setHoveredNode(null);
+                      }}
+                      onClick={(e) => showCard(e.currentTarget, node, true)}
                     >
                       {node.info?.name || node.name}
                     </div>
                   </td>
-                  <td className="p-2">
+                  <td className={`${COL.type} p-2`}>
                     <div
                       className="text-xs whitespace-nowrap text-blue-400"
                       title={getNodeType(node)}
@@ -917,12 +985,14 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                       {getNodeClient(node)}
                     </div>
                   </td>
-                  <td className={`p-2 ${getLatencyClass(node)}`}>{formatLatency(node)}</td>
-                  <td className={`p-2 ${getMiningClass(node)}`}>
+                  <td className={`${COL.latency} p-2 ${getLatencyClass(node)}`}>
+                    {formatLatency(node)}
+                  </td>
+                  <td className={`${COL.mining} p-2 ${getMiningClass(node)}`}>
                     {(node.stats?.mining ?? node.mining) ? '⛏️' : '-'}
                   </td>
                   <td
-                    className={`p-2 ${getPeerClass(
+                    className={`${COL.peers} p-2 ${getPeerClass(
                       (() => {
                         const peers = node.stats?.peers ?? node.peers ?? 0;
                         return typeof peers === 'object' && peers !== null && 'value' in peers
@@ -943,7 +1013,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                           : 0;
                     })()}
                   </td>
-                  <td className="p-2">
+                  <td className={`${COL.pending} p-2`}>
                     {(() => {
                       const pending = node.stats?.pending ?? node.pending ?? 0;
 
@@ -987,17 +1057,19 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                           : 0;
                     })()}
                   </td>
-                  <td className={`p-2 ${getBlockHashClass(node, bestBlock)} font-mono text-xs`}>
+                  <td
+                    className={`${COL.hash} p-2 ${getBlockHashClass(node, bestBlock)} font-mono text-xs`}
+                  >
                     {formatHash(node.stats?.block?.hash ?? node.blockHash ?? '')}
                   </td>
-                  <td className="p-2 text-xs">
+                  <td className={`${COL.difficulty} p-2 text-xs`}>
                     {(() => {
                       const difficulty =
                         node.stats?.block?.totalDifficulty ?? node.totalDifficulty ?? 0;
                       return formatTotalDifficulty(difficulty);
                     })()}
                   </td>
-                  <td className="p-2">
+                  <td className={`${COL.transactions} p-2`}>
                     {(() => {
                       const transactions =
                         node.stats?.block?.transactions ?? node.transactions ?? 0;
@@ -1011,7 +1083,7 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                           : 0;
                     })()}
                   </td>
-                  <td className="p-2">
+                  <td className={`${COL.uncles} p-2`}>
                     {(() => {
                       const uncles = node.stats?.block?.uncles ?? node.uncles ?? 0;
                       if (Array.isArray(uncles)) return uncles.length;
@@ -1022,15 +1094,19 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
                           : 0;
                     })()}
                   </td>
-                  <td className={`p-2 text-xs ${getLastBlockTimeClass(node, bestBlock)}`}>
+                  <td
+                    className={`${COL.blockTime} p-2 text-xs ${getLastBlockTimeClass(node, bestBlock)}`}
+                  >
                     {formatBlockTime(node)}
                   </td>
-                  <td className={`p-2 ${getPropagationClass(node)}`}>{formatPropagation(node)}</td>
-                  <td className={`p-2 ${getAvgPropagationClass(node)}`}>
+                  <td className={`${COL.propagation} p-2 ${getPropagationClass(node)}`}>
+                    {formatPropagation(node)}
+                  </td>
+                  <td className={`${COL.avgPropagation} p-2 ${getAvgPropagationClass(node)}`}>
                     {formatAvgPropagation(node)}
                   </td>
                   <td
-                    className={`p-2 ${getUptimeClass(
+                    className={`${COL.uptime} p-2 ${getUptimeClass(
                       (() => {
                         const uptimeValue = node.stats?.uptime ?? node.uptime;
                         if (typeof uptimeValue === 'object' && uptimeValue !== null) {
@@ -1057,42 +1133,70 @@ const Nodes: React.FC<NodesProps> = ({ nodes = [], bestBlock = 0 }) => {
         </table>
       </div>
 
-      {/* Fixed position tooltip for node hover */}
-      {hoveredNode && (
-        <div
-          className="pointer-events-none fixed z-[99999] max-w-[320px] min-w-[220px] rounded-lg border border-gray-600 bg-gray-900 p-3 shadow-2xl"
-          style={{
-            left: hoveredNode.x,
-            top: hoveredNode.y - 10,
-            transform: 'translateY(-100%)',
-          }}
-        >
-          <div className="mb-2 text-sm font-bold text-amber-400">
-            {hoveredNode.node.info?.name || hoveredNode.node.name}
-          </div>
-          <div className="space-y-1 text-xs text-gray-300">
-            {hoveredNode.node.geo?.city && hoveredNode.node.geo?.country && (
-              <div>
-                📍 {hoveredNode.node.geo.city}, {hoveredNode.node.geo.country}
+      {/* Fixed position card for node hover (or tap): the place and every column of the row,
+          since narrow screens hide some columns. It opens under the name when there is no room
+          above it, and stays inside the screen. */}
+      {hoveredNode &&
+        (() => {
+          // the node's latest data (a card opened by a tap can stay open over several blocks)
+          const n = nodes.find((x) => x.id === hoveredNode.node.id) ?? hoveredNode.node;
+          const width = Math.min(288, window.innerWidth - 16);
+          const below = hoveredNode.y < 300;
+          return (
+            <div
+              className="pointer-events-none fixed z-[99999] rounded-lg border border-gray-600 bg-gray-900 p-3 shadow-2xl"
+              style={{
+                width,
+                left: Math.max(8, Math.min(hoveredNode.x, window.innerWidth - width - 8)),
+                top: below ? hoveredNode.bottom + 10 : hoveredNode.y - 10,
+                transform: below ? undefined : 'translateY(-100%)',
+              }}
+            >
+              <div className="mb-2 text-sm font-bold text-amber-400">{n.info?.name || n.name}</div>
+              <div className="space-y-1 text-xs text-gray-300">
+                {n.geo?.city && n.geo?.country && (
+                  <div>
+                    📍 {n.geo.city}, {n.geo.country}
+                  </div>
+                )}
+                {!n.geo?.city && n.geo?.country && <div>📍 {n.geo.country}</div>}
+                {n.info?.node && <div className="break-all">🖥️ {n.info.node}</div>}
+                {(n.stats?.block?.number || n.block) && (
+                  <div>📦 Block #{(n.stats?.block?.number || n.block)?.toLocaleString()}</div>
+                )}
+                <div>🔗 {countOf(n.stats?.peers ?? n.peers)} peers</div>
+                <div>⏱️ {formatLatency(n)}</div>
               </div>
-            )}
-            {!hoveredNode.node.geo?.city && hoveredNode.node.geo?.country && (
-              <div>📍 {hoveredNode.node.geo.country}</div>
-            )}
-            {hoveredNode.node.info?.node && <div>🖥️ {hoveredNode.node.info.node}</div>}
-            {(hoveredNode.node.stats?.block?.number || hoveredNode.node.block) && (
-              <div>
-                📦 Block #
-                {(
-                  hoveredNode.node.stats?.block?.number || hoveredNode.node.block
-                )?.toLocaleString()}
-              </div>
-            )}
-            <div>🔗 {hoveredNode.node.stats?.peers ?? hoveredNode.node.peers ?? 0} peers</div>
-            <div>⏱️ {formatLatency(hoveredNode.node)}</div>
-          </div>
-        </div>
-      )}
+              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 border-t border-gray-700 pt-2 text-xs">
+                <dt className="text-gray-500">Mining</dt>
+                <dd className="text-gray-300">{(n.stats?.mining ?? n.mining) ? 'Yes' : 'No'}</dd>
+                <dt className="text-gray-500">Pending</dt>
+                <dd className="text-gray-300">{countOf(n.stats?.pending ?? n.pending)}</dd>
+                <dt className="text-gray-500">Block hash</dt>
+                <dd className="font-mono text-gray-300">
+                  {formatHash(n.stats?.block?.hash ?? n.blockHash ?? '')}
+                </dd>
+                <dt className="text-gray-500">Total difficulty</dt>
+                <dd className="text-gray-300">
+                  {formatTotalDifficulty(n.stats?.block?.totalDifficulty ?? n.totalDifficulty ?? 0)}
+                </dd>
+                <dt className="text-gray-500">Txs / uncles</dt>
+                <dd className="text-gray-300">
+                  {countOf(n.stats?.block?.transactions ?? n.transactions)} /{' '}
+                  {countOf(n.stats?.block?.uncles ?? n.uncles)}
+                </dd>
+                <dt className="text-gray-500">Block time</dt>
+                <dd className="text-gray-300">{formatBlockTime(n)}</dd>
+                <dt className="text-gray-500">Propagation</dt>
+                <dd className="text-gray-300">
+                  {formatPropagation(n)} (avg {formatAvgPropagation(n)})
+                </dd>
+                <dt className="text-gray-500">Uptime</dt>
+                <dd className="text-gray-300">{formatUptime(n.stats?.uptime ?? n.uptime ?? 0)}</dd>
+              </dl>
+            </div>
+          );
+        })()}
     </div>
   );
 };
